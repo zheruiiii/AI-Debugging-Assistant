@@ -1,0 +1,1885 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Constraint-Aware AI Debugging Assistant — HAI Prototype</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #1e1e1e;
+  --bg-sidebar: #252526;
+  --bg-panel: #2d2d30;
+  --bg-input: #3c3c3c;
+  --border: #3e3e42;
+  --text: #cccccc;
+  --text-dim: #858585;
+  --text-bright: #ffffff;
+  --accent: #4fc3f7;
+  --green: #4ec94e;
+  --orange: #e8a020;
+  --red: #f44747;
+  --yellow: #dcdcaa;
+  --purple: #c586c0;
+  --diff-add: #1a3a1a;
+  --diff-add-text: #4ec94e;
+  --diff-remove: #3a1a1a;
+  --diff-remove-text: #f48771;
+}
+
+html, body { height: 100%; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); font-size: 13px; overflow: hidden; }
+#app { display: flex; flex-direction: column; height: 100vh; position: relative; }
+
+/* ── TOP BAR ── */
+#top-bar { display: flex; align-items: center; justify-content: space-between; background: #323233; border-bottom: 1px solid var(--border); padding: 0 16px; height: 40px; flex-shrink: 0; gap: 16px; }
+.app-title { font-size: 11px; color: var(--text-dim); font-weight: 600; letter-spacing: .4px; white-space: nowrap; }
+#phase-indicator { display: flex; align-items: center; gap: 4px; flex: 1; justify-content: center; }
+.ph { padding: 3px 10px; border-radius: 3px; font-size: 10px; font-weight: 700; color: var(--text-dim); border: 1px solid transparent; white-space: nowrap; transition: all .2s; }
+.ph.active { color: var(--accent); border-color: var(--accent); background: rgba(79,195,247,.08); }
+.ph.done   { color: #6a9955;       border-color: #6a9955;       background: rgba(74,153,85,.07); }
+.ph-sep { color: var(--border); font-size: 9px; }
+#status-badge { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sdot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.sdot.idle { background: var(--text-dim); }
+.sdot.run  { background: var(--accent); animation: pulse 1s infinite; }
+.sdot.warn { background: var(--orange); }
+.sdot.err  { background: var(--red); }
+.sdot.ok   { background: var(--green); }
+#status-text { font-size: 11px; font-weight: 600; color: var(--text-dim); }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+/* ── MAIN LAYOUT ── */
+#main-layout { display: flex; flex: 1; overflow: hidden; }
+
+/* ── LEFT PANEL ── */
+#left-panel { width: 240px; flex-shrink: 0; background: var(--bg-sidebar); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+.sec { border-bottom: 1px solid var(--border); }
+.sec-hd { padding: 7px 12px; font-size: 9px; font-weight: 700; letter-spacing: .8px; color: var(--text-dim); text-transform: uppercase; display: flex; align-items: center; justify-content: space-between; }
+.sec-body { padding: 4px 0; }
+.dir-row { padding: 3px 12px; font-size: 10px; color: var(--text-dim); display: flex; align-items: center; gap: 4px; user-select: none; }
+.file-row { display: flex; align-items: center; gap: 5px; padding: 3px 10px 3px 22px; font-size: 11px; color: var(--text); cursor: pointer; transition: background .1s; user-select: none; }
+.file-row:hover { background: rgba(255,255,255,.04); }
+.file-row.active-file { background: rgba(79,195,247,.08); }
+.f-icon { flex-shrink: 0; font-size: 11px; }
+.f-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { font-size: 8px; padding: 1px 5px; border-radius: 2px; font-weight: 700; flex-shrink: 0; letter-spacing: .2px; }
+.badge.b-edit { background: rgba(78,201,78,.12);    color: var(--green);   border: 1px solid rgba(78,201,78,.25); }
+.badge.b-lock { background: rgba(244,71,71,.18);    color: var(--red);     border: 1px solid rgba(244,71,71,.3); }
+.badge.b-arch { background: rgba(197,134,192,.15);  color: var(--purple);  border: 1px solid rgba(197,134,192,.3); }
+.badge.b-arch-open { background: rgba(232,160,32,.15); color: var(--orange); border: 1px solid rgba(232,160,32,.3); }
+
+/* Constraint layers */
+#layers-panel { flex: 1; overflow-y: auto; }
+.layer-card { margin: 6px 10px; padding: 8px 10px; border-radius: 4px; border: 1px solid var(--border); background: rgba(255,255,255,.018); }
+.layer-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.layer-name { font-size: 11px; font-weight: 600; color: var(--text); }
+.layer-sub  { font-size: 10px; color: var(--text-dim); line-height: 1.5; }
+.lock-toggle { width: 28px; height: 15px; background: var(--bg-input); border-radius: 8px; cursor: pointer; position: relative; border: 1px solid var(--border); flex-shrink: 0; transition: background .2s; }
+.lock-toggle.on { background: rgba(244,71,71,.35); border-color: rgba(244,71,71,.5); }
+.lock-toggle::after { content: ''; position: absolute; width: 11px; height: 11px; border-radius: 50%; background: var(--text-dim); top: 1px; left: 1px; transition: all .2s; }
+.lock-toggle.on::after { left: 15px; background: var(--red); }
+.locked-tag { display: flex; align-items: center; gap: 4px; font-size: 10px; color: var(--red); padding: 2px 6px; background: rgba(244,71,71,.08); border-radius: 2px; margin-top: 4px; font-family: 'Consolas', monospace; }
+.snip-item { padding:4px 8px; margin:3px 0; border-radius:3px; cursor:pointer; border:1px solid rgba(244,71,71,.25); background:rgba(244,71,71,.05); }
+.snip-item:hover { background:rgba(244,71,71,.12); border-color:rgba(244,71,71,.45); }
+.snip-file { font-size:9px; font-weight:700; color:var(--red); display:block; font-family:'Consolas',monospace; }
+.snip-preview { font-size:10px; color:var(--text-dim); font-family:'Consolas',monospace; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:180px; }
+/* ── Snippet lock naming dialog ── */
+#snip-name-overlay { position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:9000;backdrop-filter:blur(2px); }
+#snip-name-overlay.show { display:flex; }
+.snip-name-card { background:var(--bg-panel);border:1px solid #555;border-radius:6px;padding:18px 20px;width:300px;box-shadow:0 12px 32px rgba(0,0,0,.6); }
+.snip-name-title { font-size:12px;font-weight:700;color:var(--text-bright);margin-bottom:3px; }
+.snip-name-sub { font-size:10px;color:var(--text-dim);font-family:'Consolas',monospace;margin-bottom:12px; }
+.snip-name-input { width:100%;background:var(--bg-input);border:1px solid var(--border);border-radius:3px;padding:8px 10px;color:var(--text);font-size:12px;font-family:inherit;outline:none;margin-bottom:10px;transition:border-color .15s; }
+.snip-name-input:focus { border-color:rgba(197,134,192,.5); }
+.snip-name-actions { display:flex;gap:7px;justify-content:flex-end; }
+/* lock icon on code lines */
+.line-lock-flag { font-size:10px;margin-left:8px;opacity:.75;pointer-events:none; }
+/* snip-item name row */
+.snip-name-label { font-size:11px;font-weight:600;color:var(--red);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+/* locked line permanent highlight */
+.snip-locked-line { background:rgba(197,134,192,.10) !important; border-left:2px solid rgba(197,134,192,.5) !important; }
+/* flash animation for view file jump */
+@keyframes snip-flash {
+  0%   { background:rgba(197,134,192,.55) !important; }
+  40%  { background:rgba(197,134,192,.55) !important; }
+  100% { background:rgba(197,134,192,.10) !important; }
+}
+.snip-flash { animation: snip-flash 0.9s ease-out forwards; }
+
+
+.arch-summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+.arch-warning-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--orange); flex-shrink: 0; animation: pulse 1.2s infinite; }
+#arch-file-list { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 6px; }
+.arch-file-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; font-size: 10px; font-family: 'Consolas', monospace; }
+.arch-file-status { font-size: 8px; padding: 1px 4px; border-radius: 2px; font-weight: 700; flex-shrink: 0; }
+.arch-file-status.prot { background: rgba(197,134,192,.15); color: var(--purple); }
+.arch-file-status.open { background: rgba(232,160,32,.15); color: var(--orange); }
+.info-box { margin: 6px 10px; padding: 7px 9px; background: rgba(79,195,247,.04); border: 1px solid rgba(79,195,247,.12); border-radius: 4px; font-size: 10px; color: var(--text-dim); line-height: 1.6; }
+
+/* ── CENTER PANEL ── */
+#center-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
+#center-hd { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; gap: 12px; }
+.tabs { display: flex; align-items: center; gap: 2px; overflow-x: auto; }
+.tab { padding: 4px 12px; border-radius: 3px; font-size: 11px; color: var(--text-dim); cursor: pointer; transition: background .1s; font-family: 'Consolas', monospace; white-space: nowrap; flex-shrink: 0; }
+.tab:hover { background: rgba(255,255,255,.05); }
+.tab.active-tab { color: var(--text); background: rgba(255,255,255,.07); }
+.tab.t-lock { color: rgba(244,71,71,.7); }
+.tab.t-lock.active-tab { color: var(--red); }
+.tab.t-arch { color: rgba(197,134,192,.7); }
+.tab.t-arch.active-tab { color: var(--purple); }
+.tab.t-arch-open { color: rgba(232,160,32,.8); }
+#view-meta { font-size: 10px; color: var(--text-dim); white-space: nowrap; }
+#code-view { flex: 1; overflow-y: auto; font-family: 'Consolas','Fira Code',monospace; font-size: 12px; outline: none; }
+#code-view:focus { outline: none; }
+.diff-line .ln { user-select: none; pointer-events: none; -webkit-user-modify: read-only; }
+#action-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 9px 16px; background: var(--bg-panel); border-top: 1px solid var(--border); flex-shrink: 0; }
+#action-hint { font-size: 11px; color: var(--text-dim); }
+#action-btns { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+/* Buttons */
+.btn { padding: 5px 13px; border-radius: 3px; font-size: 11px; font-weight: 600; cursor: pointer; border: 1px solid transparent; font-family: inherit; transition: all .12s; }
+.btn:disabled { opacity: .35; cursor: not-allowed; }
+.btn-p  { background: var(--accent);              color: #000;          border-color: var(--accent); }
+.btn-p:hover  { background: #29b6f6; }
+.btn-s  { background: transparent;                color: var(--text);   border-color: var(--border); }
+.btn-s:hover  { background: rgba(255,255,255,.05); }
+.btn-ok { background: rgba(78,201,78,.12);         color: var(--green);  border-color: rgba(78,201,78,.35); }
+.btn-ok:hover { background: rgba(78,201,78,.22); }
+.btn-d  { background: rgba(244,71,71,.08);         color: var(--red);    border-color: rgba(244,71,71,.3); }
+.btn-d:hover  { background: rgba(244,71,71,.18); }
+.btn-w  { background: rgba(232,160,32,.08);        color: var(--orange); border-color: rgba(232,160,32,.3); }
+.btn-w:hover  { background: rgba(232,160,32,.18); }
+
+/* Code / diff */
+.file-bar { display: flex; align-items: center; gap: 8px; padding: 5px 16px; background: rgba(255,255,255,.025); border-bottom: 1px solid var(--border); font-size: 10px; color: var(--text-dim); font-family: 'Consolas', monospace; position: sticky; top: 0; z-index: 2; }
+.diff-line { display: flex; line-height: 1.65; }
+.diff-line .ln  { width: 44px; text-align: right; color: var(--text-dim); padding: 0 10px 0 0; border-right: 1px solid var(--border); flex-shrink: 0; user-select: none; font-size: 11px; }
+.diff-line .code { padding: 0 16px; flex: 1; white-space: pre; overflow-x: auto; }
+.diff-line.ctx  .code { color: #7a7a7a; }
+.diff-line.add  { background: var(--diff-add); }
+.diff-line.add  .ln::before { content: '+'; color: var(--diff-add-text); margin-right: 3px; }
+.diff-line.rem  { background: var(--diff-remove); }
+.diff-line.rem  .ln::before { content: '−'; color: var(--diff-remove-text); margin-right: 3px; }
+.diff-line.hlk  { border-left: 2px solid var(--red); background: rgba(157,78,78,.15); }
+/* Inline diff action buttons */
+.diff-act { display:flex;gap:5px;margin-left:auto;margin-right:10px;flex-shrink:0;align-items:center; }
+.dk  { font-size:9px;padding:1px 7px;border-radius:2px;cursor:pointer;font-weight:700;background:rgba(78,201,78,.15);color:var(--green);border:1px solid rgba(78,201,78,.3); }
+.dk:hover { background:rgba(78,201,78,.28); }
+.du  { font-size:9px;padding:1px 7px;border-radius:2px;cursor:pointer;font-weight:700;background:rgba(244,71,71,.1);color:var(--red);border:1px solid rgba(244,71,71,.25); }
+.du:hover { background:rgba(244,71,71,.2); }
+.dstaged { font-size:9px;padding:1px 7px;border-radius:2px;font-weight:700;background:rgba(78,201,78,.08);color:var(--green);border:1px solid rgba(78,201,78,.2); }
+.dundo { font-size:9px;padding:1px 6px;border-radius:2px;cursor:pointer;color:var(--text-dim);border:1px solid var(--border);background:rgba(255,255,255,.03); }
+.dundo:hover { color:var(--orange);border-color:rgba(232,160,32,.4);background:rgba(232,160,32,.06); }
+/* syntax highlight in source view */
+.kw  { color: #569cd6; } .str { color: #ce9178; } .cm  { color: #6a9955; }
+.fn  { color: #dcdcaa; } .vr  { color: #9cdcfe; } .num { color: #b5cea8; }
+/* Notices */
+.notice { margin: 10px 16px; padding: 9px 13px; border-radius: 4px; border: 1px solid; font-size: 11px; line-height: 1.65; }
+.notice.info  { border-color: rgba(79,195,247,.3);  background: rgba(79,195,247,.05);  color: #7dd3fc; }
+.notice.warn  { border-color: rgba(232,160,32,.3);  background: rgba(232,160,32,.05);  color: var(--orange); }
+.notice.err   { border-color: rgba(244,71,71,.35);  background: rgba(244,71,71,.05);   color: var(--red); }
+.notice.ok    { border-color: rgba(78,201,78,.35);  background: rgba(78,201,78,.05);   color: var(--green); }
+
+/* ── EDIT MODE ── */
+#edit-textarea { width: 100%; height: 100%; background: var(--bg); border: none; color: var(--text); font-family: 'Consolas', monospace; font-size: 12px; padding: 12px 18px; resize: none; outline: none; line-height: 1.65; tab-size: 2; }
+#edit-textarea::selection { background: rgba(79,195,247,.25); }
+#edit-mode-btn { font-size: 10px; cursor: pointer; padding: 2px 9px; border-radius: 2px; font-family: inherit; white-space: nowrap; margin-left: 8px; transition: all .12s; }
+/* contenteditable in auth modal */
+[contenteditable] { outline: none; cursor: text; }
+[contenteditable]:hover { background: rgba(255,255,255,.03); border-radius: 2px; }
+[contenteditable]:focus { background: rgba(79,195,247,.05); outline: 1px solid rgba(79,195,247,.25); border-radius: 2px; }
+
+/* ── RIGHT PANEL ── */
+#right-panel { width: 316px; flex-shrink: 0; background: var(--bg-sidebar); border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+#rs-wrap { flex: 1; position: relative; overflow: hidden; min-height: 0; display: flex; flex-direction: column; }
+#right-scroll { flex: 1; overflow-y: auto; min-height: 0; }
+#scroll-hint { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); display: none; flex-direction: column; align-items: center; pointer-events: none; gap: 3px; }
+.scroll-chevron { width: 14px; height: 14px; border-right: 2.5px solid #fff; border-bottom: 2.5px solid #fff; transform: rotate(45deg); filter: drop-shadow(-1px -1px 0 #000) drop-shadow(1px -1px 0 #000) drop-shadow(-1px 1px 0 #000) drop-shadow(1px 1px 0 #000); animation: bounceY 1.2s ease-in-out infinite; }
+.scroll-chevron + .scroll-chevron { display: none; }
+@keyframes bounceY { 0%,100%{transform:rotate(45deg) translateY(0)} 50%{transform:rotate(45deg) translateY(5px)} }
+#right-actions { padding: 9px 10px; border-top: 1px solid var(--border); flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 7px; background: var(--bg-sidebar); }
+.rsec-hd { padding: 7px 10px; font-size: 9px; font-weight: 700; letter-spacing: .8px; color: var(--text-dim); text-transform: uppercase; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+
+/* Chat log (ide state message history) */
+#chat-log { flex: 1; overflow-y: auto; padding: 12px 10px; min-height: 0; }
+.chat-bubble-user { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 5px; padding: 9px 11px; font-size: 11px; color: var(--text); line-height: 1.65; margin-bottom: 10px; }
+.chat-bubble-ai { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 10px; }
+.chat-ai-dot { width: 18px; height: 18px; border-radius: 50%; background: linear-gradient(135deg,#4fc3f7,#7b68ee); flex-shrink: 0; margin-top: 2px; }
+.chat-ai-body { font-size: 11px; color: var(--text); line-height: 1.7; flex: 1; }
+.chat-thinking { display: flex; gap: 4px; padding: 6px 0; }
+.chat-thinking span { width: 5px; height: 5px; border-radius: 50%; background: var(--text-dim); animation: thk .9s infinite; }
+.chat-thinking span:nth-child(2) { animation-delay: .15s; }
+.chat-thinking span:nth-child(3) { animation-delay: .3s; }
+@keyframes thk { 0%,80%,100%{opacity:.2;transform:scale(.8)} 40%{opacity:1;transform:scale(1)} }
+
+/* Unified agent input bar — always visible at bottom of right panel */
+#agent-bar { flex-shrink: 0; padding: 8px 10px 10px; border-top: 1px solid var(--border); background: var(--bg-sidebar); }
+.agent-wrap { background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px 7px; transition: border-color .15s; }
+.agent-wrap:focus-within { border-color: rgba(79,195,247,.35); }
+#agent-textarea { width: 100%; background: none; border: none; outline: none; color: var(--text); font-size: 12px; font-family: inherit; resize: none; line-height: 1.55; min-height: 38px; max-height: 90px; display: block; }
+#agent-textarea::placeholder { color: var(--text-dim); }
+#agent-textarea:disabled { color: var(--text-dim); cursor: default; opacity: .55; }
+.agent-bar-row { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+.agent-bar-hint { font-size: 9px; line-height: 1.4; }
+
+/* Hyp items */
+.hyp-item { margin: 5px 9px; padding: 8px 10px; border-radius: 4px; border: 1px solid var(--border); position: relative; transition: border-color .15s; }
+.hyp-item.h-active  { border-color: var(--accent); background: rgba(79,195,247,.05); }
+.hyp-item.h-failed  { border-color: rgba(244,71,71,.35); background: rgba(244,71,71,.03); opacity: .75; }
+.hyp-item.h-pending { opacity: .45; }
+.hyp-item.h-locked  { border-color: rgba(244,71,71,.25); }
+.hyp-hd { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; }
+.hyp-vid { font-size: 11px; font-weight: 700; font-family: 'Consolas', monospace; color: var(--accent); }
+.scope-tag { font-size: 8px; padding: 1px 5px; border-radius: 2px; font-weight: 700; letter-spacing: .3px; }
+.scope-tag.safe   { background: rgba(78,201,78,.15);  color: var(--green); }
+.scope-tag.locked { background: rgba(244,71,71,.15);  color: var(--red); }
+.hyp-stat { position: absolute; top: 8px; right: 9px; font-size: 8px; padding: 1px 5px; border-radius: 2px; font-weight: 700; }
+.hyp-stat.s-active  { background: rgba(79,195,247,.18); color: var(--accent); }
+.hyp-stat.s-failed  { background: rgba(244,71,71,.18);  color: var(--red); }
+.hyp-stat.s-pending { background: rgba(133,133,133,.15); color: var(--text-dim); }
+.hyp-stat.s-ok      { background: rgba(78,201,78,.18);  color: var(--green); }
+.hyp-item.h-ok      { border-color: rgba(78,201,78,.45); background: rgba(78,201,78,.04); }
+.hyp-title { font-size: 11px; color: var(--text); line-height: 1.4; }
+.hyp-file  { font-size: 10px; color: var(--text-dim); font-family: 'Consolas', monospace; margin-top: 2px; }
+.hyp-note  { font-size: 9px; color: var(--text-dim); margin: 4px 9px 6px; padding: 5px 8px; background: rgba(255,255,255,.02); border: 1px solid var(--border); border-radius: 3px; line-height: 1.6; }
+/* Reasoning */
+.r-card { margin: 5px 9px; padding: 9px 10px; border-radius: 4px; border: 1px solid var(--border); background: rgba(255,255,255,.018); border-left: 3px solid var(--border); }
+.r-card.rc-hyp  { border-left-color: var(--accent);  background: rgba(79,195,247,.04); }
+.r-card.rc-ev   { border-left-color: var(--yellow);  background: rgba(220,220,170,.04); }
+.r-card.rc-inf  { border-left-color: var(--orange);  background: rgba(232,160,32,.05); }
+.r-card.rc-lock { border-left-color: var(--red);     background: rgba(244,71,71,.04); }
+.r-label { font-size: 9px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; margin-bottom: 6px; }
+.r-body { font-size: 11px; line-height: 1.65; color: var(--text); }
+.r-body .hl { color: var(--yellow); }
+.r-body .un { color: var(--orange); font-style: italic; }
+.r-body code { font-family: 'Consolas', monospace; font-size: 10px; background: rgba(255,255,255,.07); padding: 1px 4px; border-radius: 2px; }
+.ev-row { display: flex; gap: 7px; margin-bottom: 5px; align-items: flex-start; }
+.ev-dot { color: var(--accent); font-size: 9px; margin-top: 3px; flex-shrink: 0; }
+.ev-txt { font-size: 11px; line-height: 1.5; }
+.etag { font-size: 9px; padding: 0 4px; border-radius: 2px; font-family: 'Consolas', monospace; vertical-align: middle; display: inline-block; }
+.etag.log { background: rgba(79,195,247,.14); color: var(--accent); }
+.etag.inf { background: rgba(220,220,170,.13); color: var(--yellow); }
+.etag.unc { background: rgba(232,160,32,.13);  color: var(--orange); }
+.conf-row { display: flex; align-items: center; gap: 7px; margin-top: 7px; }
+.conf-lbl { font-size: 10px; color: var(--text-dim); width: 62px; }
+.conf-bar { flex: 1; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.conf-fill { height: 100%; border-radius: 2px; transition: width .4s, background .4s; }
+.conf-pct { font-size: 10px; color: var(--text-dim); width: 30px; text-align: right; }
+.ai-note { margin: 4px 9px 5px; padding: 7px 9px; border-radius: 4px; background: rgba(232,160,32,.07); border: 1px solid rgba(232,160,32,.25); font-size: 10px; color: var(--orange); line-height: 1.6; }
+#ai-msg-sticky { flex-shrink:0; border-bottom:1px solid var(--border); background:var(--bg-sidebar); }
+.ai-msg { display:flex; gap:8px; align-items:flex-start; margin:0; padding:9px 10px; }
+.ai-msg-dot { width:20px; height:20px; border-radius:50%; background:linear-gradient(135deg,#4fc3f7,#7b68ee); flex-shrink:0; margin-top:1px; }
+.ai-msg-body { font-size:11px; color:var(--text); line-height:1.7; flex:1; }
+
+/* ── EVIDENCE DRAWER ── */
+#ev-drawer { flex-shrink: 0; background: var(--bg-panel); border-top: 1px solid var(--border); transition: height .22s ease; overflow: hidden; }
+#ev-drawer.closed { height: 31px; }
+#ev-drawer.open   { height: 190px; }
+#ev-toggle { display: flex; align-items: center; justify-content: space-between; padding: 0 16px; height: 31px; cursor: pointer; user-select: none; font-size: 11px; font-weight: 600; color: var(--text-dim); }
+#ev-toggle:hover { color: var(--text); }
+.ev-chevron { font-size: 9px; transition: transform .18s; }
+#ev-drawer.open .ev-chevron { transform: rotate(180deg); }
+#ev-content { padding: 7px 16px; height: 159px; overflow-y: auto; font-family: 'Consolas', monospace; font-size: 11px; }
+.ev-count { font-size: 9px; padding: 1px 6px; background: rgba(79,195,247,.13); color: var(--accent); border-radius: 2px; font-weight: 700; }
+.log-row { display: flex; gap: 12px; margin-bottom: 3px; line-height: 1.55; }
+.l-time { color: var(--text-dim); flex-shrink: 0; }
+.l-lvl  { width: 48px; flex-shrink: 0; font-weight: 700; }
+.l-lvl.INFO  { color: var(--accent); } .l-lvl.WARN  { color: var(--orange); }
+.l-lvl.ERROR { color: var(--red); }    .l-lvl.DEBUG { color: var(--text-dim); }
+.l-msg { color: var(--text); }
+.lk { color: var(--yellow); } .lv { color: #ce9178; }
+.log-link { color: var(--accent); cursor: pointer; font-size: 10px; margin-left: 6px; opacity: .8; }
+.log-link:hover { opacity: 1; text-decoration: underline; }
+
+/* ── CONTEXT MENU ── */
+#ctx-menu { position: fixed; z-index: 200; background: #2a2a2c; border: 1px solid #555; border-radius: 5px; padding: 4px 0; min-width: 200px; box-shadow: 0 4px 16px rgba(0,0,0,.5); font-size: 12px; }
+#ctx-menu.hidden { display: none; }
+.ctx-item { padding: 6px 14px; cursor: pointer; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.ctx-item:hover { background: rgba(79,195,247,.1); color: var(--text-bright); }
+.ctx-item.ctx-warn { color: var(--orange); }
+.ctx-item.ctx-warn:hover { background: rgba(232,160,32,.1); }
+.ctx-item.ctx-danger { color: var(--red); }
+.ctx-item.ctx-danger:hover { background: rgba(244,71,71,.1); }
+.ctx-sep { height: 1px; background: var(--border); margin: 3px 0; }
+
+/* ── OVERLAYS ── */
+.overlay { position: absolute; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.75); backdrop-filter: blur(2px); }
+.overlay.hidden { display: none; }
+.auth-modal { width: 480px; background: var(--bg-panel); border: 2px solid rgba(244,71,71,.55); border-radius: 8px; padding: 22px 24px; box-shadow: 0 8px 32px rgba(0,0,0,.5); }
+.auth-modal h3 { font-size: 13px; color: var(--red); margin-bottom: 11px; display: flex; align-items: center; gap: 8px; }
+.auth-modal p  { font-size: 11px; color: var(--text); line-height: 1.7; margin-bottom: 10px; }
+.change-preview { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 9px 12px; font-family: 'Consolas', monospace; font-size: 11px; line-height: 1.65; margin-bottom: 14px; }
+.cp-rem { color: var(--diff-remove-text); } .cp-add { color: var(--diff-add-text); } .cp-meta { color: var(--text-dim); font-size: 10px; }
+.auth-conf { font-size: 10px; color: var(--orange); margin-bottom: 14px; line-height: 1.6; }
+.auth-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.arch-unlock-modal { width: 440px; background: var(--bg-panel); border: 2px solid rgba(232,160,32,.5); border-radius: 8px; padding: 22px 24px; box-shadow: 0 8px 32px rgba(0,0,0,.5); }
+.arch-unlock-modal h3 { font-size: 13px; color: var(--orange); margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+.arch-unlock-modal p { font-size: 11px; color: var(--text); line-height: 1.7; margin-bottom: 10px; }
+.impact-list { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 8px 12px; font-size: 11px; line-height: 1.8; margin-bottom: 14px; font-family: 'Consolas', monospace; }
+.impact-list .dep { color: var(--yellow); }
+.summary-card { margin: 14px 16px; padding: 14px 16px; border-radius: 4px; border: 1px solid rgba(78,201,78,.4); background: rgba(78,201,78,.05); }
+.summary-card h4 { font-size: 12px; color: var(--green); margin-bottom: 10px; }
+.s-row { display: flex; gap: 8px; font-size: 11px; margin-bottom: 5px; }
+.s-lbl { color: var(--text-dim); width: 100px; flex-shrink: 0; }
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
+.hidden { display: none !important; }
+.mono { font-family: 'Consolas', monospace; }
+</style>
+</head>
+<body>
+<div id="app">
+
+<!-- TOP BAR -->
+<div id="top-bar">
+  <span class="app-title">CONSTRAINT-AWARE AI DEBUGGING ASSISTANT &nbsp;·&nbsp; HAI Prototype</span>
+  <div id="phase-indicator">
+    <span class="ph" id="ph0">Boundary Setup</span><span class="ph-sep">›</span>
+    <span class="ph" id="ph1">Hypothesis Generation</span><span class="ph-sep">›</span>
+    <span class="ph" id="ph2">Verification</span><span class="ph-sep">›</span>
+    <span class="ph" id="ph3">Evidence Review</span><span class="ph-sep">›</span>
+    <span class="ph" id="ph4">Decision</span>
+  </div>
+  <div id="status-badge">
+    <div class="sdot idle" id="sdot"></div>
+    <span id="status-text">Idle</span>
+  </div>
+</div>
+
+<!-- MAIN LAYOUT -->
+<div id="main-layout">
+
+  <!-- LEFT PANEL (unchanged throughout all states) -->
+  <aside id="left-panel">
+    <div class="sec">
+      <div class="sec-hd">Explorer <span style="font-size:8px;font-weight:400;color:var(--text-dim);">tap badge or right-click to lock/unlock</span></div>
+      <div class="sec-body">
+        <div class="dir-row">▾ &nbsp;auth-service /</div>
+        <div class="file-row" id="fr-login"   onclick="viewFile('login')"   oncontextmenu="showCtx('login',event)">
+          <span class="f-icon" id="fi-login">📄</span><span class="f-name" id="fn-login">login.js</span><span class="badge b-edit" id="fb-login" onclick="event.stopPropagation();showCtx('login',event)" style="cursor:pointer;">editable</span>
+        </div>
+        <div class="file-row" id="fr-session" onclick="viewFile('session')" oncontextmenu="showCtx('session',event)">
+          <span class="f-icon" id="fi-session">📄</span><span class="f-name" id="fn-session">sessionValidator.js</span><span class="badge b-edit" id="fb-session" onclick="event.stopPropagation();showCtx('session',event)" style="cursor:pointer;">editable</span>
+        </div>
+        <div class="file-row" id="fr-token"   onclick="viewFile('token')"   oncontextmenu="showCtx('token',event)">
+          <span class="f-icon" id="fi-token">📄</span><span class="f-name" id="fn-token">tokenRefreshMiddleware.js</span><span class="badge b-edit" id="fb-token" onclick="event.stopPropagation();showCtx('token',event)" style="cursor:pointer;">editable</span>
+        </div>
+        <div class="dir-row" style="margin-top:3px;">▾ &nbsp;middleware / <span style="font-size:9px;margin-left:4px;color:var(--purple);">arch</span></div>
+        <div class="file-row" id="fr-auth"    onclick="viewFile('auth')"    oncontextmenu="showCtx('auth',event)">
+          <span class="f-icon" id="fi-auth">🏛</span><span class="f-name" id="fn-auth">authMiddleware.js</span><span class="badge b-arch" id="fb-auth" onclick="event.stopPropagation();showCtx('auth',event)" style="cursor:pointer;">ARCH</span>
+        </div>
+        <div class="dir-row" style="margin-top:3px;">▾ &nbsp;config / <span style="font-size:9px;margin-left:4px;color:var(--purple);">arch</span></div>
+        <div class="file-row" id="fr-jwt"     onclick="viewFile('jwt')"     oncontextmenu="showCtx('jwt',event)">
+          <span class="f-icon" id="fi-jwt">🏛</span><span class="f-name" id="fn-jwt">jwtConfig.js</span><span class="badge b-arch" id="fb-jwt" onclick="event.stopPropagation();showCtx('jwt',event)" style="cursor:pointer;">ARCH</span>
+        </div>
+      </div>
+    </div>
+    <div id="layers-panel">
+      <div class="sec-hd" style="padding:7px 12px;">Modification Layers</div>
+      <div class="layer-card" id="arch-card">
+        <div class="arch-summary" onclick="toggleArchList()">
+          <div>
+            <div class="layer-name" style="color:var(--purple);">Architecture Layer</div>
+            <div class="layer-sub" id="arch-summary-text">2 files protected — right-click to unlock</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <div class="arch-warning-dot hidden" id="arch-warn-dot"></div>
+            <span style="font-size:10px;color:var(--text-dim);" id="arch-toggle-lbl">▸</span>
+          </div>
+        </div>
+        <div id="arch-file-list" class="hidden"></div>
+      </div>
+      <div class="layer-card">
+        <div class="layer-hd">
+          <span class="layer-name">File Lock</span>
+          <span style="font-size:9px;color:var(--text-dim);">right-click file to add</span>
+        </div>
+        <div id="locked-files-list"><div style="font-size:10px;color:var(--text-dim);padding:2px 0;">No files locked</div></div>
+      </div>
+      <div class="layer-card">
+        <div class="layer-hd">
+          <span class="layer-name">Snippet Lock</span>
+          <span style="font-size:9px;color:var(--text-dim);">select code to lock</span>
+        </div>
+        <div id="snip-list"><div class="layer-sub">No snippet locks set</div></div>
+      </div>
+      <div class="info-box">
+        <strong style="color:var(--purple);">ARCH</strong> — two-step unlock + impact review.<br>
+        <strong style="color:var(--red);">LOCKED</strong> — one-time authorisation per change.
+      </div>
+    </div>
+  </aside>
+
+  <!-- CENTER PANEL -->
+  <main id="center-panel">
+    <div id="center-hd">
+      <div class="tabs" id="tabs-row">
+        <div class="tab active-tab" id="tab-session" onclick="viewFile('session')">sessionValidator.js</div>
+        <div class="tab" id="tab-token"   onclick="viewFile('token')">tokenRefreshMiddleware.js</div>
+        <div class="tab" id="tab-login"   onclick="viewFile('login')">login.js</div>
+        <div class="tab t-arch" id="tab-auth" onclick="viewFile('auth')">🏛 authMiddleware.js</div>
+        <div class="tab t-arch" id="tab-jwt"  onclick="viewFile('jwt')">🏛 jwtConfig.js</div>
+      </div>
+      <span id="view-meta">Source View</span>
+    </div>
+    <div id="code-view" contenteditable="true" spellcheck="false" oncontextmenu="showCodeCtx(event)"></div>
+    <div id="action-bar">
+      <span id="action-hint">Review constraints in the left panel, then describe the bug →</span>
+      <div id="action-btns"></div>
+    </div>
+  </main>
+
+  <!-- RIGHT PANEL -->
+  <aside id="right-panel">
+    <!-- content fully controlled by renderRight() -->
+  </aside>
+</div>
+
+<!-- EVIDENCE / DEBUG DRAWER -->
+<div id="ev-drawer" class="closed">
+  <div id="ev-toggle" onclick="toggleDrawer()">
+    <span id="ev-toggle-lbl">▸ &nbsp;Debug Console</span>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span id="ev-count" class="ev-count hidden"></span>
+      <span class="ev-chevron">▲</span>
+    </div>
+  </div>
+  <div id="ev-content"><span style="color:var(--text-dim);font-style:italic;">No logs yet.</span></div>
+</div>
+
+<!-- AUTH OVERLAY -->
+<div class="overlay hidden" id="auth-overlay">
+  <div class="auth-modal">
+    <h3>⚠&nbsp; One-Time Locked-File Authorisation</h3>
+    <p>H1 and H2 safe-boundary fixes were insufficient. Evidence (confidence: <strong style="color:var(--orange);">87%</strong>) points to <strong style="color:var(--red);">sessionValidator.js</strong>, which is file-locked.</p>
+    <div style="margin:10px 0;padding:8px 10px;background:rgba(232,160,32,.07);border:1px solid rgba(232,160,32,.3);border-radius:4px;">
+      <div style="font-size:10px;font-weight:700;color:var(--orange);margin-bottom:4px;">Proposed change — scope: line 42 only</div>
+      <div class="change-preview" style="margin:0;">
+        <div class="cp-meta">// sessionValidator.js &nbsp;·&nbsp; validateSession() &nbsp;·&nbsp; line 42</div>
+        <div style="margin-top:6px;" class="cp-rem">- &nbsp;const isValid = session.expiresAt &gt; Date.now();</div>
+        <div class="cp-add" contenteditable="true" spellcheck="false">+ &nbsp;const isValid = (session.expiresAt * 1000) &gt; Date.now();</div>
+        <div class="cp-meta" contenteditable="true" spellcheck="false" style="margin-top:4px;min-height:1.4em;" title="Click to edit — add TODO or notes here">// JWT exp is in seconds; Date.now() returns milliseconds.</div>
+      </div>
+    </div>
+    <div style="margin:8px 0;padding:7px 10px;background:rgba(244,71,71,.06);border:1px solid rgba(244,71,71,.2);border-radius:4px;font-size:10px;line-height:1.7;">
+      <strong style="color:var(--red);">Impact &amp; risks</strong><br>
+      · All active sessions will validate correctly after this fix<br>
+      · Residual risk: callers supplying <code style="font-size:10px;">expiresAt</code> already in milliseconds would break<br>
+      · Recommendation: audit callers of <code style="font-size:10px;">validateSession()</code> post-fix
+    </div>
+    <p class="auth-conf" style="color:var(--orange);">⚠ This authorisation is <strong>one-time and session-scoped</strong>. The file lock on sessionValidator.js will be automatically restored once the fix is applied. No other locked files are affected.</p>
+    <div class="auth-actions">
+      <button class="btn btn-s" onclick="cancelAuthModal()">Cancel</button>
+      <button class="btn btn-d" onclick="confirmAuthModal()" style="background:rgba(244,71,71,.2);color:var(--red);border-color:rgba(244,71,71,.45);">Confirm authorisation</button>
+    </div>
+  </div>
+</div>
+
+<!-- ARCH UNLOCK OVERLAY -->
+<div class="overlay hidden" id="arch-overlay">
+  <div class="arch-unlock-modal">
+    <h3>🏛&nbsp; Architecture Layer — Unlock Confirmation</h3>
+    <p>You are about to remove <strong id="arch-unlock-filename" style="color:var(--purple);"></strong> from the Architecture Layer. This is an architectural decision, not a session-scoped action.</p>
+    <p style="color:var(--orange);">Dependent modules that may be affected:</p>
+    <div class="impact-list" id="arch-impact-list"></div>
+    <p style="font-size:10px;color:var(--text-dim);">Once unlocked, AI can propose changes — but must still present an Architectural Impact Assessment before any modification is applied.</p>
+    <div class="auth-actions">
+      <button class="btn btn-s" onclick="cancelArchUnlock()">Cancel</button>
+      <button class="btn btn-w" onclick="confirmArchUnlock()">Unlock from Architecture Layer</button>
+    </div>
+  </div>
+</div>
+
+<!-- SNIPPET MODAL -->
+<div class="overlay hidden" id="snip-overlay">
+  <div class="arch-unlock-modal" style="border-color:rgba(197,134,192,.45);">
+    <h3 style="color:var(--purple);" id="snip-modal-title">🔒&nbsp; Lock</h3>
+    <div id="snip-modal-content"></div>
+    <div class="auth-actions">
+      <button class="btn btn-s" onclick="closeSnipModal()">Close</button>
+      <button class="btn btn-d" id="snip-unlock-btn">Delete lock</button>
+      <button class="btn btn-p" id="snip-view-btn">View File →</button>
+    </div>
+  </div>
+</div>
+
+<!-- NAMING DIALOG -->
+<div id="snip-name-overlay">
+  <div class="snip-name-card">
+    <div class="snip-name-title">Name this lock</div>
+    <div class="snip-name-sub" id="snip-name-sub">lines 1–5 · sessionValidator.js</div>
+    <input class="snip-name-input" id="snip-name-input" type="text" placeholder="e.g. Token expiry fix" maxlength="40" onkeydown="handleSnipNameKey(event)">
+    <div class="snip-name-actions">
+      <button class="btn btn-s" onclick="closeSnipNameDialog()">Cancel</button>
+      <button class="btn btn-d" onclick="confirmSnipName()">Add lock</button>
+    </div>
+  </div>
+</div>
+
+<!-- CONTEXT MENU -->
+<div id="ctx-menu" class="hidden"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+// FILE STATE
+// ═══════════════════════════════════════════════════════════════
+
+let fileStates = { login:'editable', session:'editable', token:'editable', auth:'arch', jwt:'arch' };
+
+const FILE_LABELS = { login:'login.js', session:'sessionValidator.js', token:'tokenRefreshMiddleware.js', auth:'authMiddleware.js', jwt:'jwtConfig.js' };
+const ARCH_DEPS   = {
+  auth: ['sessionValidator.js','tokenRefreshMiddleware.js','login.js','all incoming requests'],
+  jwt:  ['sessionValidator.js','tokenRefreshMiddleware.js','authMiddleware.js','all JWT operations'],
+};
+
+let currentFile = 'session';
+let archListOpen = false;
+let pendingArchUnlock = null;
+
+// ═══════════════════════════════════════════════════════════════
+// CONTEXT MENU
+// ═══════════════════════════════════════════════════════════════
+
+let ctxFile = null;
+
+function showCtx(file, ev) {
+  ev.preventDefault();
+  ctxFile = file;
+  const st = fileStates[file];
+  let html = `<div class="ctx-item" onclick="ctxView()">📄 &nbsp;View Source</div><div class="ctx-sep"></div>`;
+  if      (st === 'editable')     html += `<div class="ctx-item ctx-danger" onclick="ctxLock()">🔒 &nbsp;Lock File</div>`;
+  else if (st === 'locked')       html += `<div class="ctx-item ctx-warn"   onclick="ctxUnlock()">🔓 &nbsp;Unlock File</div>`;
+  else if (st === 'arch')         html += `<div class="ctx-item ctx-warn"   onclick="ctxUnlockArch()">⚠ &nbsp;Unlock from Architecture Layer…</div>`;
+  else if (st === 'arch-unlocked')html += `<div class="ctx-item"            onclick="ctxRelockArch()">🏛 &nbsp;Re-lock (Architecture Layer)</div>`;
+  const menu = document.getElementById('ctx-menu');
+  menu.innerHTML = html;
+  menu.style.left = Math.min(ev.clientX, window.innerWidth-220) + 'px';
+  menu.style.top  = Math.min(ev.clientY, window.innerHeight-120) + 'px';
+  menu.classList.remove('hidden');
+}
+function hideCtx() { document.getElementById('ctx-menu').classList.add('hidden'); }
+document.addEventListener('click', hideCtx);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') hideCtx();
+  // Ctrl+Z (Windows/Linux) or Cmd+Z (Mac) — undo last snippet lock
+  const isUndo = (e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey;
+  if (isUndo) {
+    // Only intercept if not in a text input / textarea
+    const tag = document.activeElement?.tagName?.toLowerCase();
+    if (tag === 'input' || tag === 'textarea') return;
+    e.preventDefault();
+    undoLastSnipLock();
+  }
+});
+
+function ctxView() { viewFile(ctxFile); hideCtx(); }
+
+function ctxLock() {
+  if (['v1run','v2run','v3run'].includes(S)) { toast('Cannot modify locks while AI is running.','warn'); hideCtx(); return; }
+  fileStates[ctxFile] = 'locked'; syncFileUI(ctxFile); syncLockedList(); syncTabs();
+  if (S === 'ide') { renderChatPanel(); viewFile(currentFile); }
+  else if (!['v1run','v2run','v3run'].includes(S)) render();
+  toast(`🔒 ${FILE_LABELS[ctxFile]} locked.`, 'warn'); hideCtx();
+}
+function ctxUnlock() {
+  if (['v1run','v2run','v3run'].includes(S)) { toast('Cannot modify locks while AI is running.','warn'); hideCtx(); return; }
+  fileStates[ctxFile] = 'editable'; syncFileUI(ctxFile); syncLockedList(); syncTabs();
+  if (S === 'ide') { renderChatPanel(); viewFile(currentFile); }
+  else if (!['v1run','v2run','v3run'].includes(S)) render();
+  toast(`🔓 ${FILE_LABELS[ctxFile]} unlocked.`, 'info'); hideCtx();
+}
+function ctxUnlockArch() {
+  pendingArchUnlock = ctxFile;
+  document.getElementById('arch-unlock-filename').textContent = FILE_LABELS[ctxFile];
+  document.getElementById('arch-impact-list').innerHTML = (ARCH_DEPS[ctxFile]||[]).map(d=>`<div><span class="dep">↳</span> ${d}</div>`).join('');
+  document.getElementById('arch-overlay').classList.remove('hidden');
+  hideCtx();
+}
+function cancelArchUnlock() { document.getElementById('arch-overlay').classList.add('hidden'); pendingArchUnlock = null; }
+function confirmArchUnlock() {
+  if (!pendingArchUnlock) return;
+  fileStates[pendingArchUnlock] = 'arch-unlocked';
+  syncFileUI(pendingArchUnlock); syncArchPanel(); syncTabs();
+  document.getElementById('arch-overlay').classList.add('hidden');
+  toast(`⚠ ${FILE_LABELS[pendingArchUnlock]} unlocked from Architecture Layer.`, 'warn');
+  pendingArchUnlock = null;
+}
+function ctxRelockArch() {
+  fileStates[ctxFile] = 'arch'; syncFileUI(ctxFile); syncArchPanel(); syncTabs();
+  toast(`🏛 ${FILE_LABELS[ctxFile]} restored to Architecture Layer.`, 'info'); hideCtx();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// SYNC FILE UI
+// ═══════════════════════════════════════════════════════════════
+
+const FILE_BADGE = {
+  editable:       { icon:'📄', badge:'editable',        cls:'b-edit',     nameColor:'' },
+  locked:         { icon:'🔒', badge:'LOCKED',          cls:'b-lock',     nameColor:'var(--red)' },
+  arch:           { icon:'🏛', badge:'ARCH',            cls:'b-arch',     nameColor:'var(--purple)' },
+  'arch-unlocked':{ icon:'⚠',  badge:'⚠ arch-unlocked', cls:'b-arch-open',nameColor:'var(--orange)' },
+};
+
+function syncFileUI(file) {
+  const cfg = FILE_BADGE[fileStates[file]];
+  const icon  = document.getElementById('fi-' + file);
+  const name  = document.getElementById('fn-' + file);
+  const badge = document.getElementById('fb-' + file);
+  if (icon)  icon.textContent  = cfg.icon;
+  if (name)  name.style.color  = cfg.nameColor;
+  if (badge) { badge.textContent = cfg.badge; badge.className = 'badge ' + cfg.cls; }
+}
+
+function syncLockedList() {
+  const locked = Object.entries(fileStates).filter(([,v])=>v==='locked');
+  document.getElementById('locked-files-list').innerHTML = locked.length===0
+    ? '<div style="font-size:10px;color:var(--text-dim);padding:2px 0;">No files locked</div>'
+    : locked.map(([k])=>`<div class="locked-tag">🔒 ${FILE_LABELS[k]}</div>`).join('');
+}
+
+function syncArchPanel() {
+  const archFiles    = Object.entries(fileStates).filter(([,v])=>v==='arch'||v==='arch-unlocked');
+  const unlockedArch = archFiles.filter(([,v])=>v==='arch-unlocked');
+  const card = document.getElementById('arch-card');
+  const dot  = document.getElementById('arch-warn-dot');
+  const txt  = document.getElementById('arch-summary-text');
+  if (unlockedArch.length>0) {
+    card.classList.add('arch-warning'); dot.classList.remove('hidden');
+    txt.style.color = 'var(--orange)';
+    txt.textContent = `⚠ ${unlockedArch.length} file${unlockedArch.length>1?'s':''} unlocked — architectural boundary modified`;
+  } else {
+    card.classList.remove('arch-warning'); dot.classList.add('hidden');
+    txt.style.color = ''; txt.textContent = `${archFiles.length} file${archFiles.length!==1?'s':''} protected — right-click to unlock`;
+  }
+  document.getElementById('arch-file-list').innerHTML = archFiles.map(([k,v])=>
+    `<div class="arch-file-row"><span class="arch-file-status ${v==='arch'?'prot':'open'}">${v==='arch'?'PROTECTED':'UNLOCKED'}</span><span style="color:${v==='arch'?'var(--purple)':'var(--orange)'};">${FILE_LABELS[k]}</span></div>`
+  ).join('');
+}
+
+function syncTabs() {
+  const map = { session:'tab-session',token:'tab-token',login:'tab-login',auth:'tab-auth',jwt:'tab-jwt' };
+  Object.entries(map).forEach(([file,tabId]) => {
+    const tab = document.getElementById(tabId);
+    if (!tab) return;
+    const st = fileStates[file];
+    tab.className = 'tab' + (file===currentFile?' active-tab':'');
+    if      (st==='locked')       { tab.classList.add('t-lock');     tab.textContent = '🔒 '+FILE_LABELS[file]; }
+    else if (st==='arch')         { tab.classList.add('t-arch');     tab.textContent = '🏛 '+FILE_LABELS[file]; }
+    else if (st==='arch-unlocked'){ tab.classList.add('t-arch-open');tab.textContent = '⚠ '+FILE_LABELS[file]; }
+    else                          {                                   tab.textContent = FILE_LABELS[file]; }
+  });
+}
+
+function toggleArchList() {
+  archListOpen = !archListOpen;
+  document.getElementById('arch-file-list').classList.toggle('hidden', !archListOpen);
+  document.getElementById('arch-toggle-lbl').textContent = archListOpen ? '▾' : '▸';
+}
+
+// ═══════════════════════════════════════════════════════════════
+// MAIN STATE MACHINE
+// ═══════════════════════════════════════════════════════════════
+
+let S = 'ide';
+let drawerOpen = false;
+
+const PHASE_MAP = {
+  ide:'ph0', initial:'ph0',
+  hyps:'ph1', v1:'ph2', v1run:'ph2', v1fail:'ph3',
+  v2ready:'ph2', v2:'ph2', v2run:'ph2', v2fail:'ph3', auth:'ph4', v3run:'ph4', v3:'ph4', done:'ph4',
+};
+const STATUS_MAP = {
+  ide:     ['idle','Waiting for debug request'],
+  hyps:    ['idle','Hypotheses generated'],
+  v1:      ['idle','V1 — ready for verification'],
+  v1run:   ['run', 'Running instrumentation…'],
+  v1fail:  ['warn','H1 insufficient — H2 proposed'],
+  v2ready: ['idle','H2 — review hypothesis'],
+  v2:      ['idle','V2 — ready for verification'],
+  v2run:   ['run', 'Running instrumentation…'],
+  v2fail:  ['warn','V2 exhausted — decision required'],
+  auth:    ['err', 'Awaiting locked-file authorisation'],
+  v3run:   ['run', 'Running H3 verification…'],
+  v3:      ['ok',  'H3 applied — bug resolved'],
+  done:    ['ok',  'Session complete'],
+};
+
+function set(newState) { if (editMode) exitEditMode(); S = newState; render(); }
+function render() { renderPhase(); renderStatus(); renderCenter(); renderRight(); }
+
+function renderPhase() {
+  const order = ['ph0','ph1','ph2','ph3','ph4'];
+  const cur = PHASE_MAP[S]||'ph0'; const ci = order.indexOf(cur);
+  const allDone = S === 'done';
+  order.forEach((id,i)=>{ const el=document.getElementById(id); el.className='ph'+(allDone?' done':i<ci?' done':i===ci?' active':''); });
+}
+function renderStatus() {
+  const [cls,txt] = STATUS_MAP[S]||['idle',''];
+  document.getElementById('sdot').className = 'sdot '+cls;
+  const st = document.getElementById('status-text'); st.textContent = txt;
+  const colors={idle:'var(--text-dim)',run:'var(--accent)',warn:'var(--orange)',err:'var(--red)',ok:'var(--green)'};
+  st.style.color = colors[cls]||'var(--text-dim)';
+}
+
+// ═══════════════════════════════════════════════════════════════
+// CENTER RENDERING
+// ═══════════════════════════════════════════════════════════════
+
+function renderCenter() {
+  const cv = document.getElementById('code-view');
+  const ab = document.getElementById('action-btns');
+  const ah = document.getElementById('action-hint');
+  const vm = document.getElementById('view-meta');
+
+  switch (S) {
+    case 'ide':
+      cv.innerHTML = sourceViews.server();
+      ab.innerHTML = '';
+      ah.textContent = 'Review constraints in the left panel — right-click files to lock/unlock — then describe the bug →';
+      vm.textContent = 'Source View — server.js'; setActiveTab('server'); break;
+
+    case 'hyps':
+      cv.innerHTML = sourceViews.token();
+      ab.innerHTML = '';
+      ah.textContent = 'Review hypotheses and reasoning in the right panel.';
+      vm.textContent = 'Source View — candidate file'; setActiveTab('token'); break;
+
+    case 'v1':
+      cv.innerHTML = diffs.v1();
+      ab.innerHTML = '';
+      ah.textContent = diffState.v1 === 'undone' ? 'Change reverted.' : diffState.v1 === 'kept' ? 'Change staged.' : 'Review the proposed change — keep or undo inline.';
+      vm.textContent = 'Diff View — H1 proposal'; setActiveTab('token'); break;
+
+    case 'v1run':
+      cv.innerHTML = diffs.v1() + `<div class="notice info">⟳ &nbsp;Temporary instrumentation injected &nbsp;·&nbsp; collecting runtime logs…</div>`;
+      ab.innerHTML = '';
+      ah.textContent = 'Instrumentation active. Logs will appear in the evidence drawer.';
+      vm.textContent = 'Diff View — H1 running'; setTimeout(showV1Evidence, 1700); break;
+
+    case 'v1fail':
+      cv.innerHTML = diffs.v1() + `<div class="notice err" style="border-color:rgba(244,71,71,.35);background:rgba(244,71,71,.05);color:#f44747;"><strong style="color:#f44747;">H1 result:</strong> Timestamp fix applied — logout interval slightly extended but auto-logout persists. Root cause not resolved by tokenRefreshMiddleware.js alone.<br><span style="font-size:10px;color:var(--text-dim);margin-top:3px;display:block;">Runtime logs in evidence drawer &nbsp;·&nbsp; H2 proposed</span></div>`;
+      ab.innerHTML = '';
+      ah.textContent = 'H1 insufficient. Review evidence in the drawer, then proceed in the right panel.';
+      vm.textContent = 'Diff View — H1 result'; setActiveTab('token'); break;
+
+    case 'v2ready':
+      cv.innerHTML = sourceViews.login();
+      ab.innerHTML = '';
+      ah.textContent = 'Review H2 hypothesis and reasoning in the right panel, then run verification.';
+      vm.textContent = 'Source View — candidate file'; setActiveTab('login'); break;
+
+    case 'v2':
+      cv.innerHTML = diffs.v2();
+      ab.innerHTML = '';
+      ah.textContent = diffState.v2 === 'undone' ? 'Change reverted.' : diffState.v2 === 'kept' ? 'Change staged.' : 'Review the proposed change — keep or undo inline.';
+      vm.textContent = 'Diff View — H2 proposal'; setActiveTab('login'); break;
+
+    case 'v2run':
+      cv.innerHTML = diffs.v2() + `<div class="notice info">⟳ &nbsp;Temporary instrumentation injected &nbsp;·&nbsp; collecting runtime logs…</div>`;
+      ab.innerHTML = '';
+      ah.textContent = 'Instrumentation active.'; vm.textContent = 'Diff View — H2 running';
+      setTimeout(showV2Evidence, 1600); break;
+
+    case 'v2fail': {
+      const free = fileStates.session !== 'locked';
+      cv.innerHTML = diffs.v2() + `<div class="notice err" style="border-color:rgba(244,71,71,.35);background:rgba(244,71,71,.05);color:#f44747;"><strong style="color:#f44747;">H2 result:</strong> Token issuance guard confirmed working. Logout still occurs at +5 s. Evidence strongly implicates <code class="mono" style="font-size:10px;">sessionValidator.js:42</code>.<br><span style="font-size:10px;color:var(--text-dim);margin-top:3px;display:block;">${free?'sessionValidator.js is <strong style="color:var(--green);">unlocked</strong> — H3 can apply directly':'Confidence: 87% · H3 requires one-time authorisation'}</span></div>`;
+      ab.innerHTML = '';
+      ah.textContent = free ? 'sessionValidator.js is unlocked — H3 can apply directly.' : 'Review evidence before authorising access to the locked file.';
+      vm.textContent = 'Diff View — H2 result'; setActiveTab('login'); break;
+    }
+
+    case 'auth':
+      cv.innerHTML = diffs.v3preview();
+      ab.innerHTML = '';
+      ah.textContent = !v3Authorised
+        ? 'Authorise the locked-file access in the right panel before reviewing the change.'
+        : diffState.v3 === 'undone'
+          ? 'Change rejected — original line retained. Return to H2.'
+          : 'Authorised. Keep or undo the proposed change, then Confirm.';
+      vm.textContent = 'Diff View — H3 (locked file · authorisation pending)'; setActiveTab('session'); break;
+
+    case 'v3run':
+      cv.innerHTML = diffs.v3applied() + `<div class="notice info">⟳ &nbsp;Instrumentation running — verifying fix in live session…</div>`;
+      ab.innerHTML = '';
+      ah.textContent = 'Verifying fix with runtime instrumentation…';
+      vm.textContent = 'Diff View — H3 verification running'; setActiveTab('session');
+      setTimeout(showV3Evidence, 1800); break;
+
+    case 'v3':
+      cv.innerHTML = diffs.v3applied() + `<div class="notice ok" style="margin:8px 16px;">✓ &nbsp;Bug resolved — login auto-logout fix verified and applied. Temporary instrumentation automatically removed.</div>`;
+      ab.innerHTML = '';
+      ah.textContent = 'H3 verified. Approve to close session or rollback.';
+      vm.textContent = 'Diff View — H3 verified (sessionValidator.js)'; setActiveTab('session'); break;
+
+    case 'done':
+      cv.innerHTML = `<div class="summary-card"><h4>✓ &nbsp;Debug Session Complete</h4>
+        <div class="s-row"><span class="s-lbl">Root cause</span><span>JWT <code class="mono">exp</code> (seconds) vs <code class="mono">Date.now()</code> (ms) in sessionValidator.js:42</span></div>
+        <div class="s-row"><span class="s-lbl">Fix applied</span><span>H3 · validateSession() · one-time authorisation · line 42</span></div>
+        <div class="s-row"><span class="s-lbl">Instrumentation</span><span>Removed</span></div>
+        <div class="s-row"><span class="s-lbl">Locks</span><span>All constraints restored · sessionValidator.js re-locked</span></div></div>`;
+      ab.innerHTML = ''; ah.textContent = 'Session closed.'; vm.textContent = 'Session Summary'; break;
+  }
+}
+
+function setActiveTab(which) {
+  currentFile = which;
+  // server.js only exists in ide state, handle gracefully
+  ['session','token','login','auth','jwt'].forEach(f => {
+    const t = document.getElementById('tab-' + f);
+    if (t) t.classList.toggle('active-tab', f === which);
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════
+// RIGHT PANEL RENDERING
+// ═══════════════════════════════════════════════════════════════
+
+function updateScrollHint() {
+  const rs   = document.getElementById('right-scroll');
+  const hint = document.getElementById('scroll-hint');
+  if (!hint || !rs) return;
+  const hintStates = ['hyps','v2ready','auth'];
+  const atBottom   = rs.scrollTop + rs.clientHeight >= rs.scrollHeight - 24;
+  hint.style.display = (hintStates.includes(S) && !atBottom) ? 'flex' : 'none';
+}
+
+function renderRight() {
+  if (S === 'ide') { renderChatPanel(); return; }
+
+  const rp = document.getElementById('right-panel');
+  if (!document.getElementById('right-scroll')) {
+    rp.innerHTML = `<div class="rsec-hd" id="right-panel-hd">AI Reasoning Panel</div><div id="ai-msg-sticky"></div><div id="rs-wrap"><div id="right-scroll"></div><div id="scroll-hint"><div class="scroll-chevron"></div><div class="scroll-chevron"></div></div></div><div id="right-actions"></div><div id="agent-bar"><div class="agent-wrap"><textarea id="agent-textarea" disabled placeholder="Agent is working autonomously…"></textarea></div></div>`;
+  }
+  // Keep agent bar always disabled in reasoning states
+  const agentTa = document.getElementById('agent-textarea');
+  if (agentTa) { agentTa.disabled = true; agentTa.placeholder = 'Agent is working autonomously…'; agentTa.value = ''; }
+
+  const rs = document.getElementById('right-scroll');
+  const ra = document.getElementById('right-actions');
+  const am = document.getElementById('ai-msg-sticky');
+
+  // ── Sticky AI message ──
+  const msgKey = { hyps:'hyps', v1:'v1', v1run:'v1run', v1fail:'v1fail', v2ready:'v2ready', v2:'v2', v2run:'v2run', v2fail:'v2fail', auth:'auth', v3run:'v3run', v3:'v3', done:'done' };
+  if (am) am.innerHTML = aiMsg(AI_MESSAGES[msgKey[S]] || '');
+
+  // ── Reasoning content ──
+  switch (S) {
+    case 'hyps': case 'v1': case 'v1run':
+      rs.innerHTML = hypsPanel('v1') + reasoningV1(false); break;
+    case 'v1fail':
+      rs.innerHTML = hypsPanel('v1fail') + reasoningV1(true); break;
+    case 'v2ready': case 'v2': case 'v2run':
+      rs.innerHTML = hypsPanel('v2') + reasoningV2(false); break;
+    case 'v2fail':
+      rs.innerHTML = hypsPanel('v2fail') + reasoningV2(true); break;
+    case 'auth': case 'v3run':
+      rs.innerHTML = hypsPanel('v3') + reasoningV3(false); break;
+    case 'v3':
+      rs.innerHTML = hypsPanel('v3') + reasoningV3(true); break;
+    case 'done':
+      rs.innerHTML = hypsPanel('done') + reasoningV3(true); break;
+  }
+  setTimeout(() => {
+    if (['hyps','v1run','v2ready','v2run','v3run'].includes(S)) {
+      rs.scrollTop = 0;
+    } else if (['v1','v2'].includes(S)) {
+      const ev = document.getElementById('r-evidence');
+      if (ev) ev.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (S === 'auth') {
+      const h3card = document.getElementById('hyp-h3');
+      if (h3card) h3card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (['v1fail','v2fail','v3','done'].includes(S)) {
+      rs.scrollTop = rs.scrollHeight;
+    } else {
+      rs.scrollTop = 0;
+    }
+    updateScrollHint();
+    rs.removeEventListener('scroll', updateScrollHint);
+    rs.addEventListener('scroll', updateScrollHint);
+  }, 0);
+
+  // ── Action buttons ──
+  if (!ra) return;
+  switch (S) {
+    case 'hyps':
+      ra.innerHTML = btn('btn-p','Run Verification (H1)','startV1()'); break;
+    case 'v1':
+      ra.innerHTML = diffState.v1 === 'undone'
+        ? btn('btn-s','Reject — back to hypotheses','rollback()')
+        : btn('btn-p','Confirm — generate instrumentation','confirmV1()'); break;
+    case 'v1run':
+      ra.innerHTML = btn('btn-s','Collecting evidence…','','disabled'); break;
+    case 'v1fail':
+      ra.innerHTML = btn('btn-s','Rollback H1','rollback()') + btn('btn-p','Proceed to H2','startV2()'); break;
+    case 'v2ready':
+      ra.innerHTML = btn('btn-p','Run Verification (H2)','runV2()'); break;
+    case 'v2':
+      ra.innerHTML = diffState.v2 === 'undone'
+        ? btn('btn-s','Reject — back to hypotheses','rollback()')
+        : btn('btn-p','Confirm — generate instrumentation','confirmV2()'); break;
+    case 'v2run':
+      ra.innerHTML = btn('btn-s','Collecting evidence…','','disabled'); break;
+    case 'v2fail': {
+      const free = fileStates.session !== 'locked';
+      ra.innerHTML = btn('btn-s','Rollback','rollback()') +
+        (free ? btn('btn-ok','Apply H3 fix directly (file unlocked)','requestAuth()') : btn('btn-p','Proceed to H3 →','requestAuth()')); break;
+    }
+    case 'auth': {
+      if (!v3Authorised) {
+        ra.innerHTML = btn('btn-s','Reject — back to H2','rejectAuth()') +
+          `<button class="btn btn-d" onclick="showAuthModal()" style="background:rgba(244,71,71,.18);color:var(--red);border-color:rgba(244,71,71,.4);">⚠ Authorise locked-file fix once</button>`;
+      } else if (diffState.v3 === 'undone') {
+        ra.innerHTML = btn('btn-s','Reject — back to H2','rejectAuth()');
+      } else {
+        ra.innerHTML = btn('btn-s','Reject — back to H2','rejectAuth()') + btn('btn-p','Confirm & apply fix','applyV3()');
+      }
+      break;
+    }
+    case 'v3run':
+      ra.innerHTML = btn('btn-s','Collecting evidence…','','disabled'); break;
+    case 'v3':
+      ra.innerHTML = btn('btn-s','Rollback H3','rollbackV3()') + btn('btn-ok','Approve & close session','completeSession()'); break;
+    case 'done':
+      ra.innerHTML = btn('btn-s','Rollback H3','rollbackV3()'); break;
+    default:
+      ra.innerHTML = ''; break;
+  }
+}
+
+function renderChatPanel() {
+  const locked = fileStates.session === 'locked';
+  const savedText = document.getElementById('agent-textarea')?.value;
+  const defaultText = `Users can log in successfully but are automatically logged out ~5 seconds later. This started after I merged the new login module. Session handling in the existing system should not have been touched — need to find root cause without breaking existing auth logic.`;
+  document.getElementById('right-panel').innerHTML = `
+    <div class="rsec-hd" style="display:flex;align-items:center;justify-content:space-between;flex-shrink:0;">
+      <span>AI Agent</span>
+      <span style="font-size:9px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--text-dim);">∞ Agent &nbsp;·&nbsp; Auto</span>
+    </div>
+    <div id="chat-log" style="flex:1;overflow-y:auto;padding:12px 10px;min-height:0;">
+      <div style="color:var(--border);font-size:11px;text-align:center;margin-top:40px;line-height:2.2;">
+        Plan, Build<br><span style="color:#333;">/ for commands &nbsp;·&nbsp; @ for context</span>
+      </div>
+    </div>
+    <div id="agent-bar">
+      <div class="agent-wrap">
+        <textarea id="agent-textarea" rows="3" placeholder="Describe the bug…">${savedText || defaultText}</textarea>
+        <div class="agent-bar-row">
+          <span class="agent-bar-hint" style="color:${locked ? 'var(--text-dim)' : 'var(--red)'};">${locked ? 'Right-click files to adjust constraints' : '🔒 Lock sessionValidator.js to continue'}</span>
+          <button class="btn btn-p" id="chat-send-btn" style="font-size:10px;padding:3px 10px;" onclick="sendChat()" ${locked ? '' : 'disabled'}>Send →</button>
+        </div>
+      </div>
+    </div>`;
+
+  setTimeout(() => {
+    const ta = document.getElementById('agent-textarea');
+    if (ta) ta.addEventListener('keydown', e => {
+      if (e.key==='Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
+    });
+  }, 0);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// CHAT INTERACTION (ide state)
+// ═══════════════════════════════════════════════════════════════
+
+function sendChat() {
+  const ta  = document.getElementById('agent-textarea');
+  const btn = document.getElementById('chat-send-btn');
+  const log = document.getElementById('chat-log');
+  if (!ta || !log) return;
+  const msg = ta.value.trim();
+  if (!msg) return;
+
+  ta.disabled = true; btn.disabled = true;
+  log.innerHTML = `<div class="chat-bubble-user">${msg.replace(/\n/g,'<br>')}</div>`;
+
+  setTimeout(() => {
+    log.innerHTML += `<div class="chat-bubble-ai"><div class="chat-ai-dot"></div><div class="chat-ai-body" id="ai-resp"><div class="chat-thinking"><span></span><span></span><span></span></div></div></div>`;
+    log.scrollTop = log.scrollHeight;
+  }, 400);
+
+  setTimeout(() => {
+    document.getElementById('ai-resp').innerHTML =
+      `Analyzing your auth service…<br><br>` +
+      `I can see the session is created with <strong>ttl=3600s</strong> but expires at <strong style="color:var(--red);">+4,998ms</strong> — consistent with a unit mismatch in expiry comparison.<br><br>` +
+      `Setting up a <strong>constraint-aware debugging session</strong>. I'll show reasoning and evidence at each step, working within your defined boundaries.`;
+    log.scrollTop = log.scrollHeight;
+  }, 1600);
+
+  setTimeout(() => {
+    // Switch to evidence drawer label
+    document.getElementById('ev-toggle-lbl').textContent = '▸  Evidence & Runtime Logs';
+    // Transition to debugging view
+    set('hyps');
+  }, 3200);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// SOURCE VIEWS
+// ═══════════════════════════════════════════════════════════════
+
+function mkLines(rows) {
+  return rows.map(([ln,cls,code]) =>
+    `<div class="diff-line ${cls}"><span class="ln">${ln}</span><span class="code">${esc(code)}</span></div>`
+  ).join('');
+}
+function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function fileBar(label, extra='') { return `<div class="file-bar">${esc(label)} ${extra}</div>`; }
+
+// Syntax-highlighted code line (raw HTML, not escaped)
+function sline(ln, html, highlight=false) {
+  return `<div class="diff-line ctx"${highlight?' style="background:rgba(232,160,32,.06)"':''}><span class="ln"${highlight?' style="color:var(--orange);"':''}>${ln}</span><span class="code" style="color:#d4d4d4;white-space:pre;">${html}</span></div>`;
+}
+
+const kw  = t => `<span class="kw">${t}</span>`;
+const str = t => `<span class="str">'${t}'</span>`;
+const fn  = t => `<span class="fn">${t}</span>`;
+const vr  = t => `<span class="vr">${t}</span>`;
+const cm  = t => `<span class="cm">${t}</span>`;
+const num = t => `<span class="num">${t}</span>`;
+
+// Diff line with raw syntax-highlighted HTML (no esc()); optional trailing action element
+function dline(ln, cls, html, act='') {
+  return `<div class="diff-line ${cls}"><span class="ln">${ln}</span><span class="code" style="color:#d4d4d4;">${html}</span>${act}</div>`;
+}
+
+let diffState = { v1: 'pending', v2: 'pending', v3: 'pending' };
+let v3Authorised = false;
+function keepDiff(w)  { diffState[w] = 'kept';    render(); }
+function undoDiff(w)  { diffState[w] = 'undone';  render(); }
+function resetDiff(w) { diffState[w] = 'pending'; render(); }
+
+const sourceViews = {
+  server: () =>
+    `<div class="file-bar">server.js <span style="font-size:9px;color:var(--text-dim);">entry point</span></div>` +
+    sline(1,  `${kw('const')} ${vr('express')} = ${fn('require')}(${str('express')});`) +
+    sline(2,  `${kw('const')} { ${vr('handleLogin')} }    = ${fn('require')}(${str('./auth-service/login')});`) +
+    sline(3,  `${kw('const')} { ${vr('authMiddleware')} } = ${fn('require')}(${str('./auth-service/middleware/authMiddleware')});`) +
+    sline(4,  ``) +
+    sline(5,  `${kw('const')} ${vr('app')} = ${fn('express')}();`) +
+    sline(6,  `${vr('app')}.${fn('use')}(${vr('express')}.${fn('json')}());`) +
+    sline(7,  ``) +
+    sline(8,  `${cm('// NEW: login route — added in latest merge (commit a3f2c1d)')}`, true) +
+    sline(9,  `${vr('app')}.${fn('post')}(${str('/api/login')}, ${vr('handleLogin')});`, true) +
+    sline(10, ``) +
+    sline(11, `${cm('// Protected routes — existing production logic')}`) +
+    sline(12, `${vr('app')}.${fn('use')}(${str('/api/dashboard')}, ${vr('authMiddleware')});`) +
+    sline(13, `${vr('app')}.${fn('get')}(${str('/api/dashboard')}, (${vr('req')}, ${vr('res')}) => {`) +
+    sline(14, `  ${vr('res')}.${fn('json')}({ status: ${str('ok')}, user: ${vr('req')}.${vr('user')} });`) +
+    sline(15, `});`) +
+    sline(16, ``) +
+    sline(17, `${vr('app')}.${fn('listen')}(<span class="num">3000</span>, () => {`) +
+    sline(18, `  ${vr('console')}.${fn('log')}(${str('Server running on port 3000')});`) +
+    sline(19, `});`),
+
+  session: () => {
+    const st = fileStates.session;
+    const badge = st === 'locked'
+      ? `<span style="font-size:9px;color:var(--red);font-weight:700;padding:1px 5px;background:rgba(244,71,71,.12);border-radius:2px;">FILE LOCKED</span>`
+      : `<span style="font-size:9px;color:var(--green);">editable</span>`;
+    const label = st === 'locked' ? '🔒 sessionValidator.js' : 'sessionValidator.js';
+    return fileBar(label, badge) +
+    sline(1,  `${kw('const')} ${vr('jwt')} = ${fn('require')}(${str('jsonwebtoken')});`) +
+    sline(2,  `${kw('const')} { ${vr('getSession')} } = ${fn('require')}(${str('./sessionStore')});`) +
+    sline(3,  ``) +
+    sline(4,  `${kw('function')} ${fn('validateSession')}(${vr('token')}) {`) +
+    sline(5,  `  ${kw('const')} ${vr('session')} = ${fn('getSession')}(${vr('token')}.${vr('userId')});`) +
+    sline(6,  `  ${kw('if')} (!${vr('session')}) ${kw('return')} { valid: ${kw('false')}, reason: ${str('no_session')} };`) +
+    sline(7,  ``) +
+    sline(8,  `  ${cm('// Check session expiry')}`) +
+    sline(9,  `  ${kw('const')} ${vr('isValid')} = ${vr('session')}.${vr('expiresAt')} > ${fn('Date')}.${fn('now')}();`) +
+    sline(10, `  ${kw('if')} (!${vr('isValid')}) ${kw('return')} { valid: ${kw('false')}, reason: ${str('expired')} };`) +
+    sline(11, ``) +
+    sline(12, `  ${kw('return')} { valid: ${kw('true')}, ${vr('session')} };`) +
+    sline(13, `}`) +
+    sline(14, `${vr('module')}.${vr('exports')} = { ${fn('validateSession')} };`);
+  },
+
+  token: () => fileBar('tokenRefreshMiddleware.js', `<span style="font-size:9px;color:var(--green);">editable</span>`) +
+    sline(1,  `${kw('const')} ${vr('jwt')} = ${fn('require')}(${str('jsonwebtoken')});`) +
+    sline(2,  ``) +
+    sline(3,  `${kw('function')} ${fn('checkTokenExpiry')}(${vr('token')}) {`) +
+    sline(4,  `  ${kw('const')} ${vr('decoded')} = ${vr('jwt')}.${fn('decode')}(${vr('token')});`) +
+    sline(5,  `  ${kw('if')} (!${vr('decoded')}) ${kw('return')} ${kw('false')};`) +
+    sline(6,  ``) +
+    sline(7,  `  ${cm('// Compare JWT exp to current time')}`) +
+    sline(8,  `  ${kw('if')} (${vr('decoded')}.${vr('exp')} &lt; ${fn('Date')}.${fn('now')}()) {`) +
+    sline(9,  `    ${kw('return')} ${kw('false')}; ${cm('// token expired')}`) +
+    sline(10, `  }`) +
+    sline(11, `  ${kw('return')} ${kw('true')};`) +
+    sline(12, `}`) +
+    sline(13, `${vr('module')}.${vr('exports')} = { ${fn('checkTokenExpiry')} };`),
+
+  login: () => fileBar('login.js', `<span style="font-size:9px;color:var(--green);">editable</span>`) +
+    sline(1,  `${kw('const')} { ${vr('issueToken')} } = ${fn('require')}(${str('./tokenService')});`) +
+    sline(2,  `${kw('const')} { ${vr('authenticate')} } = ${fn('require')}(${str('./userStore')});`) +
+    sline(3,  ``) +
+    sline(4,  `${kw('async')} ${kw('function')} ${fn('handleLogin')}(${vr('req')}, ${vr('res')}) {`) +
+    sline(5,  `  ${kw('const')} { ${vr('username')}, ${vr('password')} } = ${vr('req')}.${vr('body')};`) +
+    sline(6,  `  ${kw('const')} ${vr('user')} = ${kw('await')} ${fn('authenticate')}(${vr('username')}, ${vr('password')});`) +
+    sline(7,  `  ${kw('if')} (!${vr('user')}) ${kw('return')} ${vr('res')}.${fn('status')}(${num(401)}).${fn('json')}({ error: ${str('invalid_credentials')} });`) +
+    sline(8,  ``) +
+    sline(9,  `  ${kw('const')} ${vr('token')} = ${fn('issueToken')}(${vr('user')}.${vr('id')});`) +
+    sline(10, `  ${vr('res')}.${fn('json')}({ ${vr('token')} });`) +
+    sline(11, `}`) +
+    sline(12, `${vr('module')}.${vr('exports')} = { ${fn('handleLogin')} };`),
+
+  auth: () => {
+    const st = fileStates.auth;
+    const lbl = st==='arch' ? 'ARCH PROTECTED' : '⚠ arch-unlocked';
+    const col = st==='arch' ? 'var(--purple)' : 'var(--orange)';
+    return fileBar('🏛 authMiddleware.js', `<span style="font-size:9px;color:${col};font-weight:700;padding:1px 5px;background:rgba(197,134,192,.1);border-radius:2px;">${lbl}</span>`) +
+      sline(1,  `${kw('const')} { ${vr('validateSession')} } = ${fn('require')}(${str('./sessionValidator')});`) +
+      sline(2,  `${kw('const')} ${vr('jwt')} = ${fn('require')}(${str('jsonwebtoken')});`) +
+      sline(3,  ``) +
+      sline(4,  `${kw('function')} ${fn('authMiddleware')}(${vr('req')}, ${vr('res')}, ${vr('next')}) {`) +
+      sline(5,  `  ${kw('const')} ${vr('authHeader')} = ${vr('req')}.${vr('headers')}.${vr('authorization')};`) +
+      sline(6,  `  ${kw('if')} (!${vr('authHeader')}) ${kw('return')} ${vr('res')}.${fn('status')}(${num(401)}).${fn('json')}({ error: ${str('no_token')} });`) +
+      sline(7,  `  ${kw('const')} ${vr('token')} = ${vr('authHeader')}.${fn('split')}(<span class="str">' '</span>)[${num(1)}];`) +
+      sline(8,  `  ${kw('try')} {`) +
+      sline(9,  `    ${kw('const')} ${vr('decoded')} = ${vr('jwt')}.${fn('verify')}(${vr('token')}, ${vr('process')}.${vr('env')}.${vr('JWT_SECRET')});`) +
+      sline(10, `    ${kw('const')} ${vr('result')} = ${fn('validateSession')}(${vr('decoded')});`) +
+      sline(11, `    ${kw('if')} (!${vr('result')}.${vr('valid')}) ${kw('return')} ${vr('res')}.${fn('status')}(${num(401)}).${fn('json')}({ error: ${vr('result')}.${vr('reason')} });`) +
+      sline(12, `    ${vr('req')}.${vr('user')} = ${vr('result')}.${vr('session')}; ${fn('next')}();`) +
+      sline(13, `  } ${kw('catch')} (${vr('err')}) {`) +
+      sline(14, `    ${kw('return')} ${vr('res')}.${fn('status')}(${num(401)}).${fn('json')}({ error: ${str('invalid_token')} });`) +
+      sline(15, `  }`) +
+      sline(16, `}`) +
+      sline(17, `${vr('module')}.${vr('exports')} = { ${fn('authMiddleware')} };`);
+  },
+
+  jwt: () => {
+    const st = fileStates.jwt;
+    const lbl = st==='arch' ? 'ARCH PROTECTED' : '⚠ arch-unlocked';
+    const col = st==='arch' ? 'var(--purple)' : 'var(--orange)';
+    return fileBar('🏛 jwtConfig.js', `<span style="font-size:9px;color:${col};font-weight:700;padding:1px 5px;background:rgba(197,134,192,.1);border-radius:2px;">${lbl}</span>`) +
+      sline(1,  `${vr('module')}.${vr('exports')} = {`) +
+      sline(2,  `  secret: ${vr('process')}.${vr('env')}.${vr('JWT_SECRET')} || ${str('dev-secret-key')},`) +
+      sline(3,  `  options: {`) +
+      sline(4,  `    algorithm:  ${str('HS256')},`) +
+      sline(5,  `    expiresIn:  ${str('1h')},      ${cm('// 3600 seconds')}`) +
+      sline(6,  `    issuer:     ${str('auth-service')},`) +
+      sline(7,  `    audience:   ${str('api-service')},`) +
+      sline(8,  `  },`) +
+      sline(9,  `  refreshThreshold: ${num(300)},   ${cm('// seconds before expiry to auto-refresh')}`) +
+      sline(10, `};`);
+  },
+};
+
+function viewFileAt(file, line) {
+  viewFile(file);
+  setTimeout(() => {
+    const cv = document.getElementById('code-view');
+    if (!cv) return;
+    for (const el of cv.querySelectorAll('.diff-line')) {
+      const ln = el.querySelector('.ln');
+      if (ln && ln.textContent.trim() === String(line)) {
+        el.style.background = 'rgba(232,160,32,.18)';
+        el.style.borderLeft = '2px solid var(--orange)';
+        if (ln) ln.style.color = 'var(--orange)';
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        break;
+      }
+    }
+  }, 0);
+}
+
+function viewFile(file) {
+  if (!['ide','hyps'].includes(S)) return;
+  if (editMode) exitEditMode();
+  currentFile = file;
+  syncTabs();
+  const vm = document.getElementById('view-meta');
+  const st = fileStates[file];
+  const stNote = st==='locked'?' · FILE LOCKED':st==='arch'?' · ARCH PROTECTED':st==='arch-unlocked'?' · arch-unlocked':'';
+  vm.textContent = 'Source View' + stNote;
+  const cv = document.getElementById('code-view');
+  cv.innerHTML = sourceViews[file] ? sourceViews[file]() : `<div style="padding:16px;color:var(--text-dim);">No source available.</div>`;
+  applySnipLockIcons();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// DIFF VIEWS
+// ═══════════════════════════════════════════════════════════════
+
+const diffs = {
+  v1: () => {
+    const st = diffState.v1;
+    const bar = fileBar('tokenRefreshMiddleware.js', `<span style="font-size:9px;color:var(--green);">SAFE — within editable boundary</span>`);
+    const ctx1 =
+      sline(1, `${kw('const')} ${vr('jwt')} = ${fn('require')}(${str('jsonwebtoken')});`) +
+      sline(2, ``) +
+      sline(3, `${kw('function')} ${fn('checkTokenExpiry')}(${vr('token')}) {`) +
+      sline(4, `  ${kw('const')} ${vr('decoded')} = ${vr('jwt')}.${fn('decode')}(${vr('token')});`) +
+      sline(5, `  ${kw('if')} (!${vr('decoded')}) ${kw('return')} ${kw('false')};`) +
+      sline(6, ``) +
+      sline(7, `  ${cm('// Compare JWT exp to current time')}`);
+    const ctx2 =
+      sline(9,  `    ${kw('return')} ${kw('false')}; ${cm('// token expired')}`) +
+      sline(10, `  }`) +
+      sline(11, `  ${kw('return')} ${kw('true')};`) +
+      sline(12, `}`);
+    if (st === 'undone') {
+      return bar + ctx1 +
+        sline(8, `  ${kw('if')} (${vr('decoded')}.${vr('exp')} &lt; ${fn('Date')}.${fn('now')}()) {`) +
+        ctx2 + `<div class="notice info" style="margin:8px 16px;font-size:10px;">↩ Change reverted — original code restored.</div>`;
+    }
+    const act = st === 'pending'
+      ? `<span class="diff-act"><span class="dk" onclick="keepDiff('v1')">✓ Approve</span><span class="du" onclick="undoDiff('v1')">✗ Reject</span></span>`
+      : `<span class="diff-act"><span class="dstaged">✓ Approved</span><span class="dundo" onclick="resetDiff('v1')">↩ undo</span></span>`;
+    return bar + ctx1 +
+      dline(8, 'rem', `  ${kw('if')} (${vr('decoded')}.${vr('exp')} &lt; ${fn('Date')}.${fn('now')}()) {`, act) +
+      dline(8, 'add', `  ${kw('if')} (${vr('decoded')}.${vr('exp')} * ${num(1000)} &lt; ${fn('Date')}.${fn('now')}()) {`) +
+      ctx2;
+  },
+
+  v2: () => {
+    const st = diffState.v2;
+    const bar = fileBar('login.js', `<span style="font-size:9px;color:var(--green);">SAFE — within editable boundary</span>`);
+    const ctx1 =
+      sline(1, `${kw('const')} { ${vr('issueToken')} } = ${fn('require')}(${str('./tokenService')});`) +
+      sline(2, `${kw('const')} ${vr('jwt')} = ${fn('require')}(${str('jsonwebtoken')});`) +
+      sline(3, ``) +
+      sline(4, `${kw('async')} ${kw('function')} ${fn('handleLogin')}(${vr('req')}, ${vr('res')}) {`) +
+      sline(5, `  ${kw('const')} { ${vr('username')}, ${vr('password')} } = ${vr('req')}.${vr('body')};`) +
+      sline(6, `  ${kw('const')} ${vr('user')} = ${kw('await')} ${fn('authenticate')}(${vr('username')}, ${vr('password')});`) +
+      sline(7, `  ${kw('if')} (!${vr('user')}) ${kw('return')} ${vr('res')}.${fn('status')}(${num(401)}).${fn('json')}({ error: ${str('invalid_credentials')} });`) +
+      sline(8, ``) +
+      sline(9, `  ${kw('const')} ${vr('token')} = ${fn('issueToken')}(${vr('user')}.${vr('id')});`);
+    const ctx2 =
+      sline(13, `  ${vr('res')}.${fn('json')}({ ${vr('token')} });`) +
+      sline(14, `}`);
+    if (st === 'undone') {
+      return bar + ctx1 + ctx2 +
+        `<div class="notice info" style="margin:8px 16px;font-size:10px;">↩ Change reverted — original code restored.</div>`;
+    }
+    const act = st === 'pending'
+      ? `<span class="diff-act"><span class="dk" onclick="keepDiff('v2')">✓ Approve</span><span class="du" onclick="undoDiff('v2')">✗ Reject</span></span>`
+      : `<span class="diff-act"><span class="dstaged">✓ Approved</span><span class="dundo" onclick="resetDiff('v2')">↩ undo</span></span>`;
+    return bar + ctx1 +
+      dline(10, 'add', `  ${kw('const')} ${vr('decoded')} = ${vr('jwt')}.${fn('decode')}(${vr('token')});`, act) +
+      dline(11, 'add', `  ${kw('if')} (!${vr('decoded')} || ${vr('decoded')}.${vr('exp')} * ${num(1000)} &lt; ${fn('Date')}.${fn('now')}())`) +
+      dline(12, 'add', `    ${kw('return')} ${vr('res')}.${fn('status')}(${num(500)}).${fn('json')}({ error: ${str('issued_token_invalid')} });`) +
+      ctx2;
+  },
+
+  v3preview: () => {
+    const st = diffState.v3;
+    const bar = fileBar('🔒 sessionValidator.js', `<span style="color:var(--red);font-size:9px;font-weight:700;padding:1px 5px;background:rgba(244,71,71,.12);border-radius:2px;">LOCKED — AUTHORISATION REQUIRED</span>`);
+    const notice = `<div class="notice warn" style="margin:8px 16px;border-color:rgba(232,160,32,.35);background:rgba(232,160,32,.06);color:var(--orange);">Proposed change to locked file. Scope: <strong>line 42 only</strong>. All other locks remain active.</div>`;
+    const ctx1 = sline(40, ``) + sline(41, `  ${kw('if')} (!${vr('session')}) ${kw('return')} { valid: ${kw('false')}, reason: ${str('no_session')} };`);
+    const ctx2 = sline(43, `  ${kw('if')} (!${vr('isValid')}) ${kw('return')} { valid: ${kw('false')}, reason: ${str('expired')} };`) +
+                 sline(44, `  ${kw('return')} { valid: ${kw('true')}, ${vr('session')} };`);
+    if (!v3Authorised) {
+      // Plain preview — no interactive buttons yet
+      return bar + notice + ctx1 +
+        dline(42, 'rem hlk', `  ${kw('const')} ${vr('isValid')} = ${vr('session')}.${vr('expiresAt')} > ${fn('Date')}.${fn('now')}();`) +
+        dline(42, 'add',     `  ${kw('const')} ${vr('isValid')} = (${vr('session')}.${vr('expiresAt')} * ${num(1000)}) > ${fn('Date')}.${fn('now')}();`) +
+        ctx2 +
+        `<div style="margin:10px 16px;padding:7px 10px;background:rgba(244,71,71,.05);border:1px solid rgba(244,71,71,.2);border-radius:3px;font-size:10px;color:var(--text-dim);line-height:1.6;">Click <strong style="color:var(--red);">Authorise locked-file fix once</strong> in the right panel to review and apply this change.</div>`;
+    }
+    if (st === 'undone') {
+      return bar + notice + ctx1 +
+        sline(42, `  ${kw('const')} ${vr('isValid')} = ${vr('session')}.${vr('expiresAt')} > ${fn('Date')}.${fn('now')}();`) +
+        ctx2 + `<div class="notice info" style="margin:8px 16px;">↩ Change rejected — original line retained.</div>`;
+    }
+    const act = st === 'pending'
+      ? `<span class="diff-act"><span class="dk" onclick="keepDiff('v3')">✓ Approve</span><span class="du" onclick="undoDiff('v3')">✗ Reject</span></span>`
+      : `<span class="diff-act"><span class="dstaged">✓ Approved</span><span class="dundo" onclick="resetDiff('v3')">↩ undo</span></span>`;
+    const addHtml = userV3AddLine
+      ? `  ${esc(userV3AddLine)}`
+      : `  ${kw('const')} ${vr('isValid')} = (${vr('session')}.${vr('expiresAt')} * ${num(1000)}) > ${fn('Date')}.${fn('now')}();`;
+    const noteHtml = userV3Note ? dline('', 'add', `  ${cm(userV3Note)}`) : '';
+    return bar + notice + ctx1 +
+      dline(42, 'rem hlk', `  ${kw('const')} ${vr('isValid')} = ${vr('session')}.${vr('expiresAt')} > ${fn('Date')}.${fn('now')}();`, act) +
+      dline(42, 'add', addHtml) +
+      noteHtml +
+      ctx2;
+  },
+
+  v3applied: () => {
+    const addHtml = userV3AddLine
+      ? `  ${esc(userV3AddLine)}`
+      : `  ${kw('const')} ${vr('isValid')} = (${vr('session')}.${vr('expiresAt')} * ${num(1000)}) > ${fn('Date')}.${fn('now')}();`;
+    const noteHtml = userV3Note ? dline('', 'add', `  ${cm(userV3Note)}`) : '';
+    return fileBar('🔒 sessionValidator.js', `<span style="color:var(--green);font-size:9px;font-weight:700;padding:1px 5px;background:rgba(78,201,78,.1);border-radius:2px;">H3 APPLIED · one-time access used · file re-locked</span>`) +
+      sline(40, ``) +
+      sline(41, `  ${kw('if')} (!${vr('session')}) ${kw('return')} { valid: ${kw('false')}, reason: ${str('no_session')} };`) +
+      dline(42, 'add', addHtml) +
+      noteHtml +
+      sline(43, `  ${kw('if')} (!${vr('isValid')}) ${kw('return')} { valid: ${kw('false')}, reason: ${str('expired')} };`) +
+      sline(44, `  ${kw('return')} { valid: ${kw('true')}, ${vr('session')} };`);
+  },
+};
+
+// ═══════════════════════════════════════════════════════════════
+// HYPOTHESIS + REASONING PANELS
+// ═══════════════════════════════════════════════════════════════
+
+function aiMsg(text) {
+  return `<div class="ai-msg"><div class="ai-msg-dot"></div><div class="ai-msg-body">${text}</div></div>`;
+}
+
+const AI_MESSAGES = {
+  hyps:   `I've identified <strong>3 hypotheses</strong> ordered by risk. Starting with safe-boundary candidates — no locked files will be touched unless necessary.`,
+  v1:     `V1 proposes a unit fix in <code style="font-size:10px;">tokenRefreshMiddleware.js</code> — within your editable boundary. Review the diff and confirm to run instrumentation.`,
+  v1run:  `Running H1 instrumentation… collecting runtime evidence. This will take a moment.`,
+  v1fail: `H1 applied but logout persists at <strong>+4,800ms</strong>. The fix reduced the interval slightly but didn't resolve the root cause. Moving to H2.`,
+  v2ready:`H2 targets <code style="font-size:10px;">login.js</code> — still within the safe boundary. Hypothesis: the post-issuance token validity check is missing at login time. Review the reasoning and run verification to generate a diff.`,
+  v2:     `V2 targets <code style="font-size:10px;">login.js</code> — still within the safe boundary. This adds a post-issuance token validity guard at login time.`,
+  v2run:  `Running H2 instrumentation… collecting runtime evidence. This will take a moment.`,
+  v2fail: `H2 confirmed the fault is in <code style="font-size:10px;">validateSession()</code> at <strong>line 42</strong> — inside a <strong style="color:var(--red);">locked file</strong>. Safe boundary exhausted. Confidence: 87%.`,
+  auth:   `Root cause confirmed in <code style="font-size:10px;">sessionValidator.js:42</code>, which is file-locked. I need your <strong>one-time authorisation</strong> to apply a scoped fix to this line only. All other locks remain active.`,
+  v3run:  `Fix applied. Running instrumentation to verify the session no longer expires prematurely — collecting runtime evidence.`,
+  v3:     `Instrumentation confirmed — sessions are now validating correctly. No auto-logout triggered. Review the evidence in the drawer and approve to close.`,
+  done:   `Session complete. Root cause resolved — JWT <code style="font-size:10px;">exp</code> unit mismatch in <code style="font-size:10px;">sessionValidator.js:42</code>. All constraints restored.`,
+};
+
+function hypsPanel(which) {
+  const hyps = [
+    { vid:'H1', scope:'safe',   title:'Timestamp unit mismatch in token refresh check', file:'tokenRefreshMiddleware.js',
+      stat: which==='v1'?['s-active','ACTIVE']:['s-failed','FAILED'], cls: which==='v1'?'h-active':'h-failed' },
+    { vid:'H2', scope:'safe',   title:'Token not validated at login issuance', file:'login.js',
+      stat: which==='v2'?['s-active','ACTIVE']:which==='v2fail'||which==='v3'?['s-failed','FAILED']:['s-pending','PENDING'],
+      cls:  which==='v2'?'h-active':which==='v2fail'||which==='v3'?'h-failed':'h-pending' },
+    { vid:'H3', scope:'locked', title:'Root cause in session.expiresAt comparison (seconds vs ms)', file:'sessionValidator.js',
+      stat: which==='done'?['s-ok','✓ FIXED']:which==='v3'?['s-active','ACTIVE']:['s-pending','PENDING — locked'],
+      cls:  which==='done'?'h-ok':which==='v3'?'h-active h-locked':'h-pending h-locked' },
+  ];
+  return `<div class="rsec-hd" style="margin-top:4px;">Hypotheses</div>` +
+    hyps.map(h=>`<div class="hyp-item ${h.cls}"${h.vid==='H3'?' id="hyp-h3"':''}>
+      <div class="hyp-hd"><span class="hyp-vid">${h.vid}</span><span class="scope-tag ${h.scope}">${h.scope==='safe'?'SAFE':'⚠ LOCKED FILE'}</span><span class="hyp-stat ${h.stat[0]}">${h.stat[1]}</span></div>
+      <div class="hyp-title">${h.title}</div><div class="hyp-file">${h.file}</div></div>`).join('') +
+    `<div class="hyp-note">AI progresses H1→H2→H3. Locked-file hypothesis activated only after safe-boundary options are exhausted.</div>`;
+}
+
+function reasoningV1(failed) {
+  return `<div class="rsec-hd" style="margin-top:6px;">Reasoning · H1</div>
+  <div class="r-card rc-hyp"><div class="r-label" style="color:var(--accent);">Hypothesis</div>
+    <div class="r-body"><code>decoded.exp</code> is a JWT claim in <span class="hl">seconds</span>. <code>Date.now()</code> returns <span class="hl">milliseconds</span>. Direct comparison causes expiry ~1000× too early.</div></div>
+  <div class="r-card rc-ev" id="r-evidence"><div class="r-label" style="color:var(--yellow);">Evidence</div>
+    <div class="r-body">
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag log">LOG</span> Logout event at <strong>+4,998 ms</strong> post-login</span></div>
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag inf">INFERRED</span> <code>decoded.exp ≈ 3600</code> vs <code>Date.now() ≈ 1.7×10⁹</code> — always fails</span></div>
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag unc">UNCERTAIN</span> Cannot confirm tokenRefreshMiddleware is on the active logout path</span></div>
+      ${failed?`<div style="margin-top:7px;padding:5px 8px;background:rgba(244,71,71,.07);border-radius:3px;font-size:10px;color:var(--red);">Post-fix: logout at +4,800 ms. Fix reduced interval but root cause not resolved.</div>`:''}
+    </div></div>
+  <div class="r-card rc-inf"><div class="r-label" style="color:var(--orange);">Inference</div>
+    <div class="r-body ${failed?'un':''}">${failed?'H1 applied but logout persists. Primary expiry gate is upstream. Escalating to H2.':'Multiplying <code>exp × 1000</code> aligns units. <span class="un">Uncertainty: unknown if this is the sole expiry check.</span>'}</div>
+    <div class="conf-row"><span class="conf-lbl">${failed?'H2 confidence':'Confidence'}</span><div class="conf-bar"><div class="conf-fill" style="width:${failed?'55':'62'}%;background:var(--orange)"></div></div><span class="conf-pct">${failed?'55%':'62%'}</span></div>
+  </div>`;
+}
+
+function reasoningV2(failed) {
+  return `<div class="rsec-hd" style="margin-top:6px;">Reasoning · H2</div>
+  <div class="r-card rc-hyp"><div class="r-label" style="color:var(--accent);">Hypothesis</div>
+    <div class="r-body">Token may be issued with a near-expiry <code>exp</code> at login time. A post-issuance validity check would surface this and harden the login boundary.</div></div>
+  <div class="r-card rc-ev" id="r-evidence"><div class="r-label" style="color:var(--yellow);">Evidence</div>
+    <div class="r-body">
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag log">LOG</span> Token issued: <code>exp = 1747209600</code> (unix seconds, valid future timestamp)</span></div>
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag log">LOG</span> <code>validateSession()</code> at +5,002 ms → returns <code>expired</code></span></div>
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag inf">INFERRED</span> <code>session.expiresAt</code> in seconds vs <code>Date.now()</code> in ms — always fails</span></div>
+      ${failed?`<div style="margin-top:7px;padding:5px 8px;background:rgba(244,71,71,.07);border-radius:3px;font-size:10px;color:var(--red);">H2 confirmed fault in validateSession() · sessionValidator.js:42.</div>`:''}
+    </div></div>
+  <div class="r-card rc-inf"><div class="r-label" style="color:var(--orange);">Inference</div>
+    <div class="r-body">${failed?'<span class="un">Root cause confirmed</span> at <code>sessionValidator.js:42</code>. H3 fix requires locked-file authorisation.':'H2 adds a guard but cannot fix the underlying session store comparison.'}</div>
+    <div class="conf-row"><span class="conf-lbl">Confidence</span><div class="conf-bar"><div class="conf-fill" style="width:${failed?'87':'55'}%;background:${failed?'var(--green)':'var(--orange)'}"></div></div><span class="conf-pct">${failed?'87%':'55%'}</span></div>
+  </div>`;
+}
+
+function reasoningV3(applied) {
+  return `<div class="rsec-hd" style="margin-top:6px;">Reasoning · H3</div>
+  <div class="r-card rc-lock"><div class="r-label" style="color:var(--red);">Hypothesis — locked file</div>
+    <div class="r-body"><code>session.expiresAt</code> stored in <span class="hl">seconds</span> compared to <code>Date.now()</code> in milliseconds. Primary expiry gate for all sessions.</div></div>
+  <div class="r-card rc-ev" id="r-evidence"><div class="r-label" style="color:var(--yellow);">Evidence</div>
+    <div class="r-body">
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag log">LOG</span> validateSession() expired at +5,002 ms · expiresAt = 1747209600</span></div>
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag log">LOG</span> 1747209600 &gt; 1,747,209,605,123 → false</span></div>
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag inf">INFERRED</span> All sessions expire immediately — consistent with ~5 s logout</span></div>
+      <div class="ev-row"><span class="ev-dot">◆</span><span class="ev-txt"><span class="etag unc">UNCERTAIN</span> Verify no callers supply expiresAt in ms — this fix would break those paths</span></div>
+    </div></div>
+  <div class="r-card rc-inf"><div class="r-label" style="color:var(--orange);">Inference</div>
+    <div class="r-body">Fix: <code>session.expiresAt * 1000</code>. <span class="un">Residual risk: callers providing ms would break.</span></div>
+    <div class="conf-row"><span class="conf-lbl">Confidence</span><div class="conf-bar"><div class="conf-fill" style="width:87%;background:var(--green)"></div></div><span class="conf-pct">87%</span></div>
+  </div>
+  ${applied?`<div style="margin:5px 9px;padding:7px 9px;background:rgba(78,201,78,.06);border:1px solid rgba(78,201,78,.3);border-radius:4px;font-size:10px;color:var(--green);line-height:1.6;">✓ H3 applied · one-time authorisation used · sessionValidator.js re-locked</div>`:''}`;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// ACTIONS
+// ═══════════════════════════════════════════════════════════════
+
+function startV1() { diffState.v1 = 'pending'; set('v1'); }
+function startV2() { diffState.v2 = 'pending'; set('v2ready'); }
+function runV2()   { set('v2'); }
+function confirmV1() { if (diffState.v1 === 'pending') diffState.v1 = 'kept'; set('v1run'); }
+function confirmV2() { if (diffState.v2 === 'pending') diffState.v2 = 'kept'; set('v2run'); }
+
+function showV1Evidence() {
+  fillLogs([
+    {t:'00:05.002',l:'WARN', m:'Session expired &nbsp;·&nbsp; userId=<span class="lk">u_4821</span> &nbsp;·&nbsp; reason=<span class="lv">expired</span>'},
+    {t:'00:05.003',l:'INFO', m:'validateSession() → <span class="lv">false</span> &nbsp;·&nbsp; expiresAt=<span class="lk">1747209600</span>'},
+    {t:'00:05.003',l:'DEBUG',m:'Date.now()=<span class="lk">1747209605123</span> &nbsp;·&nbsp; 1747209600 > 1747209605123 → <span class="lv">false</span>'},
+    {t:'00:05.004',l:'INFO', m:'Logout triggered &nbsp;·&nbsp; source=<span class="lv">session_expiry</span>'},
+  ]);
+  set('v1fail');
+}
+
+function showV2Evidence() {
+  fillLogs([
+    {t:'00:05.001',l:'INFO', m:'Token issued &nbsp;·&nbsp; exp=<span class="lk">1747209600</span> (unix seconds, valid future)'},
+    {t:'00:05.002',l:'INFO', m:'Login.js guard passed &nbsp;·&nbsp; decoded.exp * 1000 > Date.now() → <span class="lv">true</span>'},
+    {t:'00:05.002',l:'WARN', m:'validateSession() &nbsp;·&nbsp; expiresAt=<span class="lk">1747209600</span> (seconds)'},
+    {t:'00:05.003',l:'ERROR',m:'expiresAt > Date.now() → <span class="lv">false</span> &nbsp;·&nbsp; source=<span class="lk">sessionValidator:42</span>'},
+  ]);
+  set('v2fail');
+}
+
+function requestAuth() {
+  if (fileStates.session !== 'locked') { toast('sessionValidator.js is editable — applying V3 directly.','info'); set('v3'); return; }
+  diffState.v3 = 'pending';
+  v3Authorised = false;
+  set('auth');
+}
+function rejectAuth() { set('v2fail'); }
+function showAuthModal() { document.getElementById('auth-overlay').classList.remove('hidden'); }
+// ── Code Edit Mode ──
+let editMode = false;
+let currentViewFile = 'session';
+const fileEdits = {};
+
+const rawCode = {
+  server:
+`const express = require('express');
+const { handleLogin }    = require('./auth-service/login');
+const { authMiddleware } = require('./auth-service/middleware/authMiddleware');
+
+const app = express();
+app.use(express.json());
+
+// NEW: login route — added in latest merge (commit a3f2c1d)
+app.post('/api/login', handleLogin);
+
+// Protected routes — existing production logic
+app.use('/api/dashboard', authMiddleware);
+app.get('/api/dashboard', (req, res) => {
+  res.json({ status: 'ok', user: req.user });
+});
+
+app.listen(3000, () => {
+  console.log('Server running on port 3000');
+});`,
+  session:
+`const jwt = require('jsonwebtoken');
+const { getSession } = require('./sessionStore');
+
+function validateSession(token) {
+  const session = getSession(token.userId);
+  if (!session) return { valid: false, reason: 'no_session' };
+
+  // Check session expiry
+  const isValid = session.expiresAt > Date.now();
+  if (!isValid) return { valid: false, reason: 'expired' };
+
+  return { valid: true, session };
+}
+
+module.exports = { validateSession };`,
+  token:
+`const jwt = require('jsonwebtoken');
+
+function checkTokenExpiry(token) {
+  const decoded = jwt.decode(token);
+  if (!decoded) return false;
+
+  // Compare JWT exp to current time
+  if (decoded.exp * 1000 < Date.now()) {
+    return false; // token expired
+  }
+  return true;
+}
+
+module.exports = { checkTokenExpiry };`,
+  login:
+`const { issueToken } = require('./tokenService');
+const jwt = require('jsonwebtoken');
+
+async function handleLogin(req, res) {
+  const { username, password } = req.body;
+  const user = await authenticate(username, password);
+  if (!user) return res.status(401).json({ error: 'invalid_credentials' });
+
+  const token = issueToken(user.id);
+  const decoded = jwt.decode(token);
+  if (!decoded || decoded.exp * 1000 < Date.now())
+    return res.status(500).json({ error: 'issued_token_invalid' });
+  res.json({ token });
+}
+
+module.exports = { handleLogin };`,
+  auth:
+`const { validateSession } = require('./sessionValidator');
+
+function authMiddleware(req, res, next) {
+  const token = req.headers['authorization']?.split(' ')[1];
+  if (!token) return res.status(401).json({ error: 'missing_token' });
+
+  const result = validateSession(token);
+  if (!result.valid) return res.status(401).json({ error: result.reason });
+  req.user = result.session;
+  next();
+}
+
+module.exports = { authMiddleware };`,
+  jwt:
+`module.exports = {
+  secret: process.env.JWT_SECRET || 'dev-secret',
+  options: {
+    expiresIn: '1h',
+    issuer: 'auth-service',
+    audience: 'api-service',
+  }
+};`
+};
+
+function getFileText(key) {
+  return fileEdits[key] !== undefined ? fileEdits[key] : (rawCode[key] || '');
+}
+
+function getActiveFile() {
+  // Derive current file from the active tab id (e.g. "tab-session" → "session")
+  const active = document.querySelector('.tab.active-tab');
+  if (active && active.id) return active.id.replace('tab-', '');
+  return currentViewFile;
+}
+
+function saveCurrentEdit() {
+  const ta = document.getElementById('edit-textarea');
+  if (ta) fileEdits[getActiveFile()] = ta.value;
+}
+
+function exitEditMode() {
+  if (!editMode) return;
+  saveCurrentEdit();
+  editMode = false;
+  const key = getActiveFile();
+  const cv = document.getElementById('code-view');
+  if (cv && sourceViews[key]) cv.innerHTML = sourceViews[key]();
+  const btn = document.getElementById('edit-mode-btn');
+  if (btn) { btn.textContent = '✏ Edit'; btn.className = 'btn btn-s'; }
+}
+
+function toggleEditMode() {
+  if (editMode) {
+    exitEditMode();
+  } else {
+    editMode = true;
+    const key = getActiveFile();
+    const cv = document.getElementById('code-view');
+    if (cv) {
+      const text = getFileText(key);
+      cv.innerHTML = `<textarea id="edit-textarea" spellcheck="false">${text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</textarea>`;
+      document.getElementById('edit-textarea').focus();
+    }
+    const btn = document.getElementById('edit-mode-btn');
+    if (btn) { btn.textContent = '✓ Done'; btn.className = 'btn btn-ok'; }
+  }
+}
+
+function cancelAuthModal() { document.getElementById('auth-overlay').classList.add('hidden'); }
+let userV3AddLine = null; // user-edited fix line from modal cp-add
+let userV3Note    = null; // user-edited comment/note from modal cp-meta
+
+function confirmAuthModal() {
+  // Capture whatever the user typed in the editable code lines
+  const cpAdd  = document.querySelector('.cp-add[contenteditable]');
+  const cpMeta = document.querySelector('.cp-meta[contenteditable]');
+  if (cpAdd) {
+    const raw = cpAdd.textContent.trim().replace(/^\+\s*/, '');
+    if (raw) userV3AddLine = raw;
+  }
+  if (cpMeta) {
+    const note = cpMeta.textContent.trim();
+    if (note) userV3Note = note;
+  }
+  document.getElementById('auth-overlay').classList.add('hidden');
+  v3Authorised = true;
+  render();
+}
+function applyV3() { set('v3run'); }
+function showV3Evidence() {
+  fillLogs([
+    {t:'00:05.001',l:'INFO', m:'Fix applied &nbsp;·&nbsp; session.expiresAt * 1000 > Date.now() → <span class="lv">true</span>'},
+    {t:'00:05.002',l:'INFO', m:'validateSession() → <span class="lv">valid</span> &nbsp;·&nbsp; userId=<span class="lk">u_4821</span>'},
+    {t:'00:05.003',l:'INFO', m:'Session active &nbsp;·&nbsp; no logout triggered'},
+    {t:'00:10.001',l:'INFO', m:'Session still valid at +10 s &nbsp;·&nbsp; fix confirmed ✓'},
+  ]);
+  set('v3');
+}
+function rollback() { diffState.v1 = 'pending'; diffState.v2 = 'pending'; diffState.v3 = 'pending'; toast('All staged changes rolled back.','warn'); set('hyps'); }
+function rollbackV3() { diffState.v3 = 'pending'; v3Authorised = false; toast('V3 rolled back.','warn'); set('v2fail'); }
+function removeInstr() { toast('Temporary instrumentation removed.','info'); }
+function completeSession() {
+  if (drawerOpen) toggleDrawer();
+  document.getElementById('ev-content').innerHTML = '<span style="color:var(--text-dim);font-style:italic;">Session closed.</span>';
+  document.getElementById('ev-count').classList.add('hidden');
+  set('done');
+}
+function openDrawer() { if (!drawerOpen) toggleDrawer(); }
+
+// ═══════════════════════════════════════════════════════════════
+// EVIDENCE DRAWER
+// ═══════════════════════════════════════════════════════════════
+
+function toggleDrawer() {
+  drawerOpen = !drawerOpen;
+  document.getElementById('ev-drawer').className = drawerOpen ? 'open' : 'closed';
+  const lbl = document.getElementById('ev-toggle-lbl');
+  lbl.textContent = (drawerOpen?'▾':'▸') + '  ' + lbl.textContent.replace(/^[▾▸]\s+/,'');
+}
+
+function fillLogs(entries) {
+  document.getElementById('ev-content').innerHTML = entries.map(e=>
+    `<div class="log-row"><span class="l-time">${e.t}</span><span class="l-lvl ${e.l}">${e.l}</span><span class="l-msg">${e.m}</span></div>`
+  ).join('');
+  const cnt = document.getElementById('ev-count');
+  cnt.textContent = entries.length + ' entries'; cnt.classList.remove('hidden');
+  document.getElementById('ev-toggle-lbl').textContent = (drawerOpen?'▾':'▸') + '  Evidence & Runtime Logs';
+  if (!drawerOpen) toggleDrawer();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// UTILS
+// ═══════════════════════════════════════════════════════════════
+
+function toast(msg, type) {
+  const cv = document.getElementById('code-view');
+  document.querySelectorAll('.toast').forEach(el=>el.remove());
+  const d = document.createElement('div');
+  d.className = `notice ${type} toast`; d.innerHTML = msg;
+  cv.insertBefore(d, cv.firstChild);
+  setTimeout(()=>{ if(d.parentNode) d.remove(); }, 3000);
+}
+// ── Undo last snippet lock (Ctrl/Cmd+Z) ──
+function undoLastSnipLock() {
+  if (snippetLocks.length === 0) return;
+  snippetLocks.pop(); // remove most recently added
+  syncSnippetList();
+  applySnipLockIcons();
+  toast('↩ Lock removed.', 'info');
+}
+
+// ── Snippet lock state ──
+let snippetLocks = [];
+let nextSnippetId = 0;
+let activeSnippetId = null;
+let pendingSnipSel = null; // { file, lineStart, lineEnd, text }
+
+// ── Right-click on code view: show Lock as… only when text selected ──
+function showCodeCtx(ev) {
+  const sel = window.getSelection();
+  const text = sel ? sel.toString().trim() : '';
+  if (!text || sel.rangeCount === 0) return; // no selection → let browser default
+  ev.preventDefault();
+
+  // Reliable line detection: walk up from selection start/end containers
+  const range = sel.getRangeAt(0);
+  function findDiffLine(node) {
+    let el = node.nodeType === 3 ? node.parentElement : node;
+    while (el && !el.classList?.contains('diff-line')) el = el.parentElement;
+    return el;
+  }
+  const startEl = findDiffLine(range.startContainer);
+  const endEl   = findDiffLine(range.endContainer);
+  const startLine = parseInt(startEl?.querySelector('.ln')?.textContent?.trim());
+  const endLine   = parseInt(endEl?.querySelector('.ln')?.textContent?.trim());
+  const firstLine = isNaN(startLine) ? 1 : startLine;
+  const lastLine  = isNaN(endLine)   ? firstLine : endLine;
+
+  pendingSnipSel = { file: currentFile, lineStart: Math.min(firstLine, lastLine), lineEnd: Math.max(firstLine, lastLine), text };
+
+  const menu = document.getElementById('ctx-menu');
+  menu.innerHTML = `<div class="ctx-item ctx-danger" onclick="openSnipNameDialog()">🔒 &nbsp;Lock as…</div>`;
+  menu.style.left = Math.min(ev.clientX, window.innerWidth - 230) + 'px';
+  menu.style.top  = Math.min(ev.clientY, window.innerHeight - 80) + 'px';
+  menu.classList.remove('hidden');
+}
+
+// ── Naming dialog ──
+function openSnipNameDialog() {
+  hideCtx();
+  if (!pendingSnipSel) return;
+  const { file, lineStart, lineEnd } = pendingSnipSel;
+  document.getElementById('snip-name-sub').textContent =
+    `lines ${lineStart}–${lineEnd} · ${FILE_LABELS[file] || file}`;
+  const inp = document.getElementById('snip-name-input');
+  inp.value = '';
+  document.getElementById('snip-name-overlay').classList.add('show');
+  setTimeout(() => inp.focus(), 50);
+}
+
+function closeSnipNameDialog() {
+  document.getElementById('snip-name-overlay').classList.remove('show');
+  pendingSnipSel = null;
+}
+
+function handleSnipNameKey(e) {
+  if (e.key === 'Enter') confirmSnipName();
+  if (e.key === 'Escape') closeSnipNameDialog();
+}
+
+function confirmSnipName() {
+  const inp = document.getElementById('snip-name-input');
+  const name = inp.value.trim() || 'Unnamed lock';
+  const sel = { ...pendingSnipSel }; // copy before close clears it
+  closeSnipNameDialog();
+  addSnipLock(name, sel);
+}
+
+// ── Add lock ──
+function addSnipLock(name, sel) {
+  const { file, lineStart, lineEnd, text } = sel;
+  snippetLocks.push({ id: nextSnippetId++, name, file, lineStart, lineEnd, text });
+  syncSnippetList();
+  applySnipLockIcons();
+  // Flash newly locked lines so user clearly sees what was captured
+  if (file === currentFile) {
+    const cv = document.getElementById('code-view');
+    cv?.querySelectorAll('.diff-line').forEach(el => {
+      const n = parseInt(el.querySelector('.ln')?.textContent?.trim());
+      if (!isNaN(n) && n >= lineStart && n <= lineEnd) {
+        el.classList.remove('snip-flash');
+        void el.offsetWidth; // force reflow to restart animation
+        el.classList.add('snip-flash');
+      }
+    });
+  }
+  toast(`🔒 Lock added: "${name}"`, 'warn');
+}
+
+// Old lockSnippet kept as no-op for safety
+function lockSnippet() {}
+
+// ── Sync left panel list ──
+function syncSnippetList() {
+  const list = document.getElementById('snip-list');
+  if (!list) return;
+  if (snippetLocks.length === 0) {
+    list.innerHTML = '<div class="layer-sub">No snippet locks set</div>';
+  } else {
+    list.innerHTML = snippetLocks.map(s =>
+      `<div class="snip-item" onclick="openSnipModal(${s.id})">
+        <span class="snip-name-label">${esc(s.name)}</span>
+        <span class="snip-file">${FILE_LABELS[s.file] || s.file}</span>
+       </div>`
+    ).join('');
+  }
+}
+
+// ── Apply 🔒 icons + highlight to locked lines in current code view ──
+function applySnipLockIcons() {
+  const cv = document.getElementById('code-view');
+  if (!cv) return;
+  cv.querySelectorAll('.line-lock-flag').forEach(el => el.remove());
+  cv.querySelectorAll('.diff-line').forEach(el => {
+    el.classList.remove('snip-locked-line', 'snip-flash');
+  });
+  snippetLocks.filter(s => s.file === currentFile).forEach(s => {
+    cv.querySelectorAll('.diff-line').forEach(el => {
+      const n = parseInt(el.querySelector('.ln')?.textContent?.trim());
+      if (!isNaN(n) && n >= s.lineStart && n <= s.lineEnd) {
+        el.classList.add('snip-locked-line');
+        const codeEl = el.querySelector('.code');
+        if (codeEl && !codeEl.querySelector('.line-lock-flag')) {
+          const flag = document.createElement('span');
+          flag.className = 'line-lock-flag';
+          flag.textContent = '🔒';
+          codeEl.appendChild(flag);
+        }
+      }
+    });
+  });
+}
+
+// ── Open lock detail modal ──
+function openSnipModal(id) {
+  const snip = snippetLocks.find(s => s.id === id);
+  if (!snip) return;
+  activeSnippetId = id;
+  document.getElementById('snip-modal-title').textContent = `🔒\u00a0 ${esc(snip.name)}`;
+  document.getElementById('snip-modal-content').innerHTML =
+    `<p style="font-size:11px;color:var(--text);margin-bottom:10px;">
+       Locked in <strong style="color:var(--purple);">${FILE_LABELS[snip.file] || snip.file}</strong>
+       &nbsp;·&nbsp; lines ${snip.lineStart}–${snip.lineEnd}
+     </p>
+     <div class="change-preview" style="max-height:140px;overflow-y:auto;white-space:pre-wrap;font-size:11px;">${esc(snip.text)}</div>`;
+  document.getElementById('snip-unlock-btn').onclick = () => unlockSnippet(id);
+  document.getElementById('snip-view-btn').onclick = () => {
+    closeSnipModal();
+    jumpToSnip(snip);
+  };
+  document.getElementById('snip-overlay').classList.remove('hidden');
+}
+
+function closeSnipModal() {
+  document.getElementById('snip-overlay').classList.add('hidden');
+  activeSnippetId = null;
+}
+
+// ── Delete lock ──
+function unlockSnippet(id) {
+  snippetLocks = snippetLocks.filter(s => s.id !== id);
+  syncSnippetList();
+  applySnipLockIcons();
+  closeSnipModal();
+  toast('Lock removed.', 'info');
+}
+
+// ── Jump to file + flash locked lines ──
+function jumpToSnip(snip) {
+  viewFile(snip.file);
+  setTimeout(() => {
+    const cv = document.getElementById('code-view');
+    if (!cv) return;
+    let firstEl = null;
+    cv.querySelectorAll('.diff-line').forEach(el => {
+      const n = parseInt(el.querySelector('.ln')?.textContent?.trim());
+      if (!isNaN(n) && n >= snip.lineStart && n <= snip.lineEnd) {
+        el.classList.remove('snip-flash');
+        void el.offsetWidth;
+        el.classList.add('snip-flash');
+        if (!firstEl) firstEl = el;
+      }
+    });
+    if (firstEl) firstEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 0);
+}
+function btn(cls, label, onclick, extra='') {
+  return `<button class="btn ${cls}" onclick="${onclick}" ${extra}>${label}</button>`;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════════════
+
+// Show debug console in drawer on initial load
+fillLogs([
+  {t:'10:42:31',l:'INFO', m:'Server started &nbsp;·&nbsp; port=<span class="lk">3000</span>'},
+  {t:'10:42:45',l:'INFO', m:'POST /api/login 200 &nbsp;·&nbsp; userId=<span class="lk">u_4821</span> &nbsp;·&nbsp; <span style="color:var(--green);">authenticated</span>'},
+  {t:'10:42:45',l:'INFO', m:'Session created &nbsp;·&nbsp; expiresAt=<span class="lk">1747209600</span> &nbsp;·&nbsp; ttl=<span class="lv">3600s</span>'},
+  {t:'10:42:50',l:'WARN', m:'GET /api/dashboard 401 &nbsp;·&nbsp; reason=<span class="lv">session_expired</span> &nbsp;·&nbsp; elapsed=<span class="lk">4998ms</span><span class="log-link" onclick="viewFileAt(\'session\',9)">→ sessionValidator.js:9</span>'},
+  {t:'10:42:51',l:'WARN', m:'GET /api/dashboard 401 &nbsp;·&nbsp; reason=<span class="lv">session_expired</span> &nbsp;·&nbsp; elapsed=<span class="lk">5104ms</span><span class="log-link" onclick="viewFileAt(\'session\',9)">→ sessionValidator.js:9</span>'},
+  {t:'10:42:52',l:'ERROR',m:'Session validation failed repeatedly &nbsp;·&nbsp; userId=<span class="lk">u_4821</span> &nbsp;·&nbsp; <span style="color:var(--red);">auto-logout triggered</span><span class="log-link" onclick="viewFileAt(\'session\',9)">→ sessionValidator.js:9</span>'},
+]);
+// Relabel drawer for initial state
+document.getElementById('ev-toggle-lbl').textContent = '▾  Debug Console';
+
+Object.keys(fileStates).forEach(f => syncFileUI(f));
+syncLockedList(); syncArchPanel(); syncTabs();
+render();
+</script>
+</body>
+</html>
